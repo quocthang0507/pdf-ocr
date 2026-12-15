@@ -253,6 +253,11 @@ def test_a_failed_download_is_reported_without_technical_detail(
 
     assert "Traceback" not in blocker.args[0]
     assert "URLError" not in blocker.args[0]
+    assert widget._cancel_button is not None
+    assert widget._cancel_button.text() == "Đóng"
+    assert widget.retry_button.isVisibleTo(widget) is True
+    widget._cancel_button.click()
+    assert widget.result() == widget.DialogCode.Rejected
 
 
 def test_cancelling_closes_the_dialog_without_a_partial_file(

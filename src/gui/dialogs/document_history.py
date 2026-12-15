@@ -100,6 +100,14 @@ class DocumentHistoryDialog(QDialog):
         self.table.itemSelectionChanged.connect(self._update_button_states)
         layout.addWidget(self.table, 1)
 
+        self.empty_label = QLabel(
+            "Chưa có tài liệu nào trong lịch sử. Hãy mở tệp bằng Ctrl+O.",
+            self,
+        )
+        self.empty_label.setObjectName("history_empty_label")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.empty_label)
+
         layout.addLayout(self._build_button_row())
 
     def _build_button_row(self) -> QHBoxLayout:
@@ -134,9 +142,8 @@ class DocumentHistoryDialog(QDialog):
 
         button_layout.addWidget(self.btn_open)
         button_layout.addWidget(self.btn_close)
-        return button_layout
-
         self._update_button_states()
+        return button_layout
 
     def set_entries(self, entries: Sequence[str | dict[str, object]]) -> None:
         """Populate the history table with entries."""
@@ -229,6 +236,7 @@ class DocumentHistoryDialog(QDialog):
         self.btn_remove.setEnabled(has_selection)
         self.btn_reveal.setEnabled(has_selection)
         self.btn_clear.setEnabled(has_items)
+        self.empty_label.setVisible(not has_items)
 
     def _on_item_double_clicked(self, item: QTableWidgetItem) -> None:
         row = item.row()

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import cv2
 import numpy as np
 from PIL import Image
-from PySide6.QtGui import QImage
+
+if TYPE_CHECKING:
+    from PySide6.QtGui import QImage
 
 
 def ensure_rgb_ndarray(arr: Any) -> np.ndarray:
@@ -28,21 +30,33 @@ def ensure_rgb_ndarray(arr: Any) -> np.ndarray:
             f"Dữ liệu đầu vào phải là numpy ndarray, nhận được: {type(arr).__name__}"
         )
 
-    if arr.ndim == 2:
-        return cv2.cvtColor(arr, cv2.COLOR_GRAY2RGB)
+    if arr.dtype != np.uint8:
+        if (
+            np.issubdtype(arr.dtype, np.floating)
+            and arr.size
+            and float(np.nanmax(arr)) <= 1.0
+        ):
+            rgb_src: np.ndarray = np.clip(arr * 255.0, 0, 255).astype(np.uint8)
+        else:
+            rgb_src = np.clip(arr, 0, 255).astype(np.uint8)
+    else:
+        rgb_src = arr
 
-    if arr.ndim == 3:
-        channels = arr.shape[2]
+    if rgb_src.ndim == 2:
+        return np.asarray(cv2.cvtColor(rgb_src, cv2.COLOR_GRAY2RGB), dtype=np.uint8)
+
+    if rgb_src.ndim == 3:
+        channels = rgb_src.shape[2]
         if channels == 1:
-            return cv2.cvtColor(arr, cv2.COLOR_GRAY2RGB)
+            return np.asarray(cv2.cvtColor(rgb_src, cv2.COLOR_GRAY2RGB), dtype=np.uint8)
         if channels == 3:
-            return arr.copy()
+            return rgb_src.copy()
         if channels == 4:
-            return cv2.cvtColor(arr, cv2.COLOR_RGBA2RGB)
+            return np.asarray(cv2.cvtColor(rgb_src, cv2.COLOR_RGBA2RGB), dtype=np.uint8)
         raise ValueError(f"Số lượng kênh màu không được hỗ trợ: {channels}")
 
     raise ValueError(
-        f"Số chiều mảng không được hỗ trợ: {arr.ndim}D (yêu cầu 2D hoặc 3D)"
+        f"Số chiều mảng không được hỗ trợ: {rgb_src.ndim}D (yêu cầu 2D hoặc 3D)"
     )
 
 
@@ -104,6 +118,8 @@ def qimage_to_ndarray(qimage: QImage) -> np.ndarray:
     Returns:
         np.ndarray: RGB numpy ndarray.
     """
+    from PySide6.QtGui import QImage
+
     formatted = qimage.convertToFormat(QImage.Format.Format_RGB888)
     width = formatted.width()
     height = formatted.height()
@@ -124,6 +140,8 @@ def ndarray_to_qimage(arr: np.ndarray) -> QImage:
     Returns:
         QImage: PySide6 QImage instance.
     """
+    from PySide6.QtGui import QImage
+
     rgb_arr = ensure_rgb_ndarray(arr)
     rgb_arr = np.ascontiguousarray(rgb_arr)
     height, width, channels = rgb_arr.shape

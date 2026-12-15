@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import shutil
+import os
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -36,26 +36,21 @@ def _save_pdf_atomic(
     output_path: str | Path | None = None,
     **save_kwargs: object,
 ) -> Path:
-    """Save a PyMuPDF document either to output_path or atomically over source_path."""
+    """Save a PyMuPDF document atomically via sibling temp file and os.replace."""
     target = Path(output_path).resolve() if output_path is not None else source_path
     target.parent.mkdir(parents=True, exist_ok=True)
-    if target == source_path:
-        fd, temp_name = tempfile.mkstemp(suffix=".pdf", dir=str(source_path.parent))
-        try:
-            import os
-
-            os.close(fd)
-            temp_path = Path(temp_name)
-            doc.save(str(temp_path), **save_kwargs)
+    fd, temp_name = tempfile.mkstemp(suffix=".pdf", dir=str(target.parent))
+    temp_path = Path(temp_name)
+    try:
+        os.close(fd)
+        doc.save(str(temp_path), **save_kwargs)
+        doc.close()
+        os.replace(str(temp_path), str(target))
+    finally:
+        if not doc.is_closed:
             doc.close()
-            shutil.move(str(temp_path), str(source_path))
-        finally:
-            if Path(temp_name).exists():
-                Path(temp_name).unlink(missing_ok=True)
-        return source_path
-
-    doc.save(str(target), **save_kwargs)
-    doc.close()
+        if temp_path.exists():
+            temp_path.unlink(missing_ok=True)
     return target
 
 
@@ -188,12 +183,14 @@ def extract_pages_to_pdf(
     """Extract selected 1-based pages into a new PDF file."""
     source = Path(pdf_path).resolve()
     target = Path(output_path).resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with pymupdf.open(str(source)) as doc:
+    doc = pymupdf.open(str(source))
+    try:
         indices = _validate_page_indices(page_numbers, len(doc))
         doc.select(indices)
-        doc.save(str(target), garbage=3, deflate=True)
-    return target
+    except Exception:
+        doc.close()
+        raise
+    return _save_pdf_atomic(doc, source, target, garbage=3, deflate=True)
 
 
 def merge_pdfs(
@@ -204,16 +201,15 @@ def merge_pdfs(
     if not pdf_paths:
         raise ValueError("Cần ít nhất một tệp PDF để ghép nối.")
     target = Path(output_path).resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
     merged = pymupdf.open()
     try:
         for item in pdf_paths:
             with pymupdf.open(str(Path(item).resolve())) as part:
                 merged.insert_pdf(part)
-        merged.save(str(target), garbage=3, deflate=True)
-    finally:
+    except Exception:
         merged.close()
-    return target
+        raise
+    return _save_pdf_atomic(merged, target, target, garbage=3, deflate=True)
 
 
 def reorder_pages_in_pdf(

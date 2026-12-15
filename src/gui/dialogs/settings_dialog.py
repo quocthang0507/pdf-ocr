@@ -183,7 +183,11 @@ class SettingsDialog(QDialog):
     def _connect_signals(self) -> None:
         self.weights_edit.textChanged.connect(self._refresh_free_space)
         self.migrate_button.clicked.connect(self.start_weights_migration)
-        self.import_model_button.clicked.connect(self.import_custom_model)
+        self.import_model_button.clicked.connect(
+            lambda _checked=False: self.import_custom_model(
+                str(self.default_engine_combo.currentData() or "vietocr")
+            )
+        )
         self.open_models_button.clicked.connect(self.open_models_directory)
         self.export_profile_button.clicked.connect(self.export_profile_to_file)
         self.import_profile_button.clicked.connect(self.import_profile_from_file)
@@ -430,11 +434,11 @@ class SettingsDialog(QDialog):
     def _apply_theme(self, theme: str) -> None:
         """Repaint immediately so the choice is visible without a restart."""
         try:
-            StyleManager().apply(theme)
+            resolved = StyleManager().apply(theme)
         except (RuntimeError, ValueError) as error:
             logger.warning("Không đổi được giao diện: {}", error)
             return
-        self.theme_changed.emit(theme)
+        self.theme_changed.emit(resolved)
 
     def _apply_language(self, language: str) -> None:
         """Install the chosen catalogue so the change needs no restart."""

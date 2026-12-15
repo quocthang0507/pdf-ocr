@@ -121,6 +121,34 @@ def test_recognised_lines_fill_the_detected_cells() -> None:
     assert filled.blocks == page.blocks
 
 
+def test_cells_in_returns_empty_when_all_components_collide(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Empty cell list after filtering must return [] instead of crashing max()."""
+    from src.core import table_detector
+
+    # Fake 9 overlapping bounding boxes whose snapped top >= bottom or duplicate span.
+    boxes = np.full((10, 4, 1), 0, dtype=np.int32)
+    monkeypatch.setattr(
+        table_detector.cv2,
+        "connectedComponentsWithStats",
+        lambda *_a, **_kw: (
+            10,
+            np.zeros((200, 200), dtype=np.int32),
+            np.array(
+                [[0, 0, 200, 200, 40000]]
+                + [[10, 10, 10, 10, 100] for _ in range(9)],
+                dtype=np.int32,
+            ),
+            boxes,
+        ),
+    )
+    assert (
+        table_detector._cells_in(np.zeros((200, 200), dtype=np.uint8), (0, 0, 200, 200))
+        == []
+    )
+
+
 def test_a_page_without_tables_is_returned_unchanged() -> None:
     page = OCRPage(1, 1300, 500)
 

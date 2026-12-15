@@ -7,8 +7,15 @@ from contextlib import contextmanager
 from functools import partial
 
 import numpy as np
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor, QKeySequence, QShortcut, QTextCharFormat, QTextCursor
+from PySide6.QtCore import QEvent, QObject, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QKeyEvent,
+    QKeySequence,
+    QShortcut,
+    QTextCharFormat,
+    QTextCursor,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -43,6 +50,8 @@ from src.gui.components.transcript_renderer import (
 )
 from src.gui.dialogs.find_replace import FindReplaceDialog
 from src.gui.dialogs.table_editor import TableEditorDialog
+from src.gui.styles.style_manager import is_dark_theme
+from src.gui.styles.svg_icons import render_svg_icon, theme_icon_color
 
 _MIN_PAGE_PANE_WIDTH = 240
 _MIN_TEXT_PANE_WIDTH = 300
@@ -103,8 +112,10 @@ class ComparisonDock(QWidget):
         self.find_replace_dialog: FindReplaceDialog | None = None
         self._syncing = False
         self._shortcuts = self._create_shortcuts()
+        self.editor.installEventFilter(self)
         self._build_layout()
         self._connect_signals()
+        self.refresh_theme()
         self._show_zoom(self.canvas.zoom_factor())
         self._update_word_count()
 
@@ -134,7 +145,7 @@ class ComparisonDock(QWidget):
         self.edit_table_button = res["edit_btn"]
 
     def _init_nav_controls(self) -> None:
-        self.prev_page_btn = make_btn("◀", "prev_page_button", "Trang trước", self)
+        self.prev_page_btn = make_btn("", "prev_page_button", "Trang trước", self)
         self.prev_page_btn.setEnabled(False)
         self.page_spin = QSpinBox(self)
         self.page_spin.setObjectName("page_spin")
@@ -154,22 +165,20 @@ class ComparisonDock(QWidget):
         self.page_label = QLabel("/ 0", self)
         self.page_label.setObjectName("page_indicator")
         self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.next_page_btn = make_btn("▶", "next_page_button", "Trang sau", self)
+        self.next_page_btn = make_btn("", "next_page_button", "Trang sau", self)
         self.next_page_btn.setEnabled(False)
         self._init_zoom_and_rotate_controls()
 
     def _init_zoom_and_rotate_controls(self) -> None:
-        self.zoom_out_btn = make_btn("−", "zoom_out_button", "Thu nhỏ", self)
+        self.zoom_out_btn = make_btn("", "zoom_out_button", "Thu nhỏ", self)
         self.zoom_label = QLabel("100%", self)
         self.zoom_label.setObjectName("zoom_indicator")
         self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.zoom_label.setMinimumWidth(48)
-        self.zoom_in_btn = make_btn("+", "zoom_in_button", "Phóng to", self)
-        self.rotate_left_btn = make_btn(
-            "↺", "rotate_left_button", "Xoay trái 90°", self
-        )
+        self.zoom_in_btn = make_btn("", "zoom_in_button", "Phóng to", self)
+        self.rotate_left_btn = make_btn("", "rotate_left_button", "Xoay trái 90°", self)
         self.rotate_right_btn = make_btn(
-            "↻", "rotate_right_button", "Xoay phải 90°", self
+            "", "rotate_right_button", "Xoay phải 90°", self
         )
         for btn in (
             self.zoom_out_btn,
@@ -335,6 +344,33 @@ class ComparisonDock(QWidget):
         find.setContext(Qt.ShortcutContext.WidgetShortcut)
         find.activated.connect(self.open_find_replace)
         return (redo, find)
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802
+        """Let QTextEdit keep PgUp/PgDown scrolling instead of page turns."""
+        if (
+            obj is self.editor
+            and event.type() == QEvent.Type.ShortcutOverride
+            and isinstance(event, QKeyEvent)
+            and event.key() in (Qt.Key.Key_PageUp, Qt.Key.Key_PageDown)
+            and event.modifiers() == Qt.KeyboardModifier.NoModifier
+        ):
+            event.accept()
+            return True
+        return super().eventFilter(obj, event)
+
+    def refresh_theme(self) -> None:
+        """Re-tint navigation bar SVG icons and theme-aware editor highlights."""
+        colour = theme_icon_color()
+        for btn, icon_key in (
+            (self.prev_page_btn, "prev_page"),
+            (self.next_page_btn, "next_page"),
+            (self.zoom_out_btn, "zoom_out"),
+            (self.zoom_in_btn, "zoom_in"),
+            (self.rotate_left_btn, "rotate_left"),
+            (self.rotate_right_btn, "rotate_right"),
+        ):
+            btn.setIcon(render_svg_icon(icon_key, colour, 16))
+        self._apply_extra_selections()
 
     def open_find_replace(self) -> None:
         """Show the search panel, reusing the one already built for this editor."""
@@ -627,19 +663,32 @@ class ComparisonDock(QWidget):
     # -- two-way synchronisation ------------------------------------------
 
     def _apply_extra_selections(self) -> None:
+        dark = is_dark_theme()
+        active_bg, active_fg = (
+            ("#1e3a5f", "#e6ebf2")
+            if dark
+            else (_ACTIVE_BLOCK_HIGHLIGHT_COLOR, "#0f172a")
+        )
+        warn_bg, warn_fg = (
+            ("#78350f", "#fef3c7") if dark else (LOW_CONFIDENCE_COLOR, "#16202e")
+        )
+        search_bg, search_fg = (
+            ("#1d4ed8", "#f8fafc") if dark else (_SEARCH_HIGHLIGHT_COLOR, "#0f172a")
+        )
         selections: list[QTextEdit.ExtraSelection] = []
         if self._active_block_span is not None:
             active_fmt = QTextCharFormat()
-            active_fmt.setBackground(QColor(_ACTIVE_BLOCK_HIGHLIGHT_COLOR))
-            active_fmt.setForeground(QColor("#0f172a"))
+            active_fmt.setBackground(QColor(active_bg))
+            active_fmt.setForeground(QColor(active_fg))
             selections.append(self._make_selection(self._active_block_span, active_fmt))
         warning = QTextCharFormat()
-        warning.setBackground(QColor(LOW_CONFIDENCE_COLOR))
+        warning.setBackground(QColor(warn_bg))
+        warning.setForeground(QColor(warn_fg))
         for span in self._uncertain_spans:
             selections.append(self._make_selection(span, warning))
         search_fmt = QTextCharFormat()
-        search_fmt.setBackground(QColor(_SEARCH_HIGHLIGHT_COLOR))
-        search_fmt.setForeground(QColor("#0f172a"))
+        search_fmt.setBackground(QColor(search_bg))
+        search_fmt.setForeground(QColor(search_fg))
         for span in self._search_spans:
             selections.append(self._make_selection(span, search_fmt))
         self.editor.setExtraSelections(selections)

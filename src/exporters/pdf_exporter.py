@@ -143,18 +143,27 @@ class PDFExporter(BaseExporter):
         font: pymupdf.Font,
     ) -> None:
         rect = PDFExporter._scaled_rect(word.bbox, scale_x, scale_y, page.rect)
-        natural_width = max(font.text_length(word.text), 0.01)
-        font_size = min(rect.height * 0.8, rect.width * 0.95 / natural_width)
+        natural_width = max(font.text_length(word.text, fontsize=1.0), 0.01)
+        font_size = min(rect.height * 0.72, rect.width * 0.95 / natural_width)
         if font_size <= 0:
             return
-        page.insert_textbox(
-            rect,
-            word.text,
-            fontname=font_name,
-            fontsize=max(1.0, font_size),
-            render_mode=3,
-            overlay=True,
-        )
+        candidate = max(1.0, font_size)
+        for _ in range(8):
+            if (
+                page.insert_textbox(
+                    rect,
+                    word.text,
+                    fontname=font_name,
+                    fontsize=candidate,
+                    render_mode=3,
+                    overlay=True,
+                )
+                >= 0
+            ):
+                return
+            if candidate <= 1.0:
+                return
+            candidate = max(1.0, candidate * 0.85)
 
     @staticmethod
     def _scaled_rect(

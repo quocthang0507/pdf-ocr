@@ -293,9 +293,24 @@ class ConfigManager:
         if self._store is None:
             self._save_json(payload)
             return
-        with self._store.transaction() as write:
-            write(PREFERENCES_SECTION, _encode_fields(preferences))
-            self._save_json(payload)
+        previous_json = (
+            self.json_path.read_text(encoding="utf-8")
+            if self.json_path.is_file()
+            else None
+        )
+        json_written = False
+        try:
+            with self._store.transaction() as write:
+                write(PREFERENCES_SECTION, _encode_fields(preferences))
+                self._save_json(payload)
+                json_written = True
+        except Exception:
+            if json_written:
+                if previous_json is not None:
+                    self._save_json(previous_json)
+                elif self.json_path.exists():
+                    self.json_path.unlink(missing_ok=True)
+            raise
 
     def _save_json(self, payload: str) -> None:
         temporary: Path | None = None

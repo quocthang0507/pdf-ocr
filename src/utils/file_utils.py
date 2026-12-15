@@ -24,8 +24,9 @@ def normalize_directory(path: str | Path) -> Path:
 
 def contained_directory(base: Path, relative: str) -> Path:
     """Resolve links/junctions before accepting a child directory."""
-    target = (base / relative).resolve()
-    if not target.is_relative_to(base) or target == base:
+    resolved_base = base.resolve()
+    target = (resolved_base / relative).resolve()
+    if not target.is_relative_to(resolved_base) or target == resolved_base:
         raise ValueError("Directory escapes the storage root.")
     return target
 

@@ -252,3 +252,33 @@ def test_region_context_action_copies_image_and_emits_signal(
     assert action_id == "copy_region_image"
     assert isinstance(bbox, BoundingBox)
     assert not qapp.clipboard().pixmap().isNull()
+
+
+def test_region_and_block_context_reocr_routes_to_rerun_region() -> None:
+    from types import SimpleNamespace
+
+    from src.gui.window_helpers import (
+        handle_block_context_action,
+        handle_region_context_action,
+    )
+
+    calls: list[BoundingBox] = []
+    block_box = BoundingBox(10, 20, 100, 60)
+    fake_items = [SimpleNamespace(block=SimpleNamespace(bbox=block_box))]
+
+    class FakeWindow:
+        _last_region: BoundingBox | None = None
+        comparison = SimpleNamespace(
+            canvas=SimpleNamespace(block_items=lambda: fake_items)
+        )
+
+        def rerun_region(self) -> None:
+            if self._last_region is not None:
+                calls.append(self._last_region)
+
+    win = FakeWindow()
+    reg = BoundingBox(5, 5, 50, 50)
+    handle_region_context_action(win, "ocr_region", reg)
+    handle_block_context_action(win, "ocr_block", 0)
+
+    assert calls == [reg, block_box]

@@ -21,6 +21,7 @@ PREFERENCES_SECTION = "preferences"
 SESSION_SECTION = "session"
 ENGINE_SECTION = "engine"
 OCR_CACHE_SECTION = "ocr_cache"
+MAX_OCR_CACHE_ENTRIES = 50
 
 _NAME_PATTERN = re.compile(r"[^\W_][\w .-]{0,63}", flags=re.UNICODE)
 _SCHEMA = (
@@ -146,11 +147,41 @@ class SettingsStore:
 
     # -- OCR page session cache -------------------------------------------
 
-    def save_ocr_pages(self, path: str | Path, pages: Sequence[OCRPage]) -> None:
-        """Persist recognised OCRPage items for a document keyed by file fingerprint."""
+    def save_ocr_pages(
+        self,
+        path: str | Path,
+        pages: Sequence[OCRPage],
+        *,
+        max_entries: int = MAX_OCR_CACHE_ENTRIES,
+    ) -> None:
+        """Persist recognised OCRPage items with bounded LRU eviction."""
         resolved = Path(path).resolve()
         doc = OCRDocument(tuple(pages), source_path=str(resolved), title=resolved.stem)
-        self.set(OCR_CACHE_SECTION, document_cache_key(resolved), doc.to_json())
+        cache_key = document_cache_key(resolved)
+        payload = doc.to_json()
+        with self._lock:
+            try:
+                self._connection.execute("BEGIN IMMEDIATE")
+                self._connection.execute(
+                    "DELETE FROM settings WHERE section = ? AND key = ?",
+                    (OCR_CACHE_SECTION, cache_key),
+                )
+                self._connection.execute(
+                    _UPSERT,
+                    (OCR_CACHE_SECTION, cache_key, payload),
+                )
+                if max_entries > 0:
+                    self._connection.execute(
+                        "DELETE FROM settings WHERE section = ? AND rowid NOT IN ("
+                        " SELECT rowid FROM settings WHERE section = ?"
+                        " ORDER BY rowid DESC LIMIT ?)",
+                        (OCR_CACHE_SECTION, OCR_CACHE_SECTION, max_entries),
+                    )
+                self._connection.execute("COMMIT")
+            except sqlite3.Error as error:
+                if self._connection.in_transaction:
+                    self._connection.execute("ROLLBACK")
+                raise ConfigError("Không thể lưu bộ nhớ đệm OCR.") from error
 
     def load_ocr_pages(self, path: str | Path) -> dict[int, OCRPage]:
         """Load cached OCRPage items for path, or return an empty dict on miss."""
@@ -206,7 +237,10 @@ class SettingsStore:
                 self._connection.executemany(statement, rows)
                 self._connection.execute("COMMIT")
             except sqlite3.ProgrammingError:
+                if self._connection.in_transaction:
+                    self._connection.execute("ROLLBACK")
                 raise
             except sqlite3.Error as error:
-                self._connection.execute("ROLLBACK")
+                if self._connection.in_transaction:
+                    self._connection.execute("ROLLBACK")
                 raise ConfigError("Không thể lưu cấu hình ứng dụng.") from error

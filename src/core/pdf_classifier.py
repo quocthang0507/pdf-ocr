@@ -73,9 +73,7 @@ def _build_word_map(
 
     for item in raw_words:
         x0, y0, x1, y1, word_text, b_idx, l_idx = item[:7]
-        x1_sc = max(x0 * scale + 1.0, x1 * scale)
-        y1_sc = max(y0 * scale + 1.0, y1 * scale)
-        bbox = BoundingBox(x1=x0 * scale, y1=y0 * scale, x2=x1_sc, y2=y1_sc)
+        bbox = _scaled_box((x0, y0, x1, y1), scale)
         word_map[(int(b_idx), int(l_idx))].append(
             OCRWord(text=str(word_text), bbox=bbox, confidence=1.0)
         )
@@ -91,13 +89,7 @@ def _build_lines(
     """Parse text lines and words for a single block."""
     lines: list[OCRLine] = []
     for l_idx, line in enumerate(block.get("lines", [])):
-        lx0, ly0, lx1, ly1 = line["bbox"]
-        l_bbox = BoundingBox(
-            x1=lx0 * scale,
-            y1=ly0 * scale,
-            x2=max(lx0 * scale + 1.0, lx1 * scale),
-            y2=max(ly0 * scale + 1.0, ly1 * scale),
-        )
+        l_bbox = _scaled_box(line["bbox"], scale)
         words = tuple(word_map.get((b_idx, l_idx), []))
         if not words:
             spans = line.get("spans", [])
@@ -152,9 +144,13 @@ def _text_blocks(page: pymupdf.Page, scale: float) -> tuple[OCRBlock, ...]:
 
 
 def _scaled_box(bbox: Sequence[float], scale: float) -> BoundingBox:
-    """Scale a PDF point box into pixels, never letting it collapse to nothing."""
-    x1, y1, x2, y2 = (float(value) * scale for value in bbox)
-    return BoundingBox(x1=x1, y1=y1, x2=max(x1 + 1.0, x2), y2=max(y1 + 1.0, y2))
+    """Scale a PDF point box into pixels, clamping negative cropbox offsets."""
+    raw_x1, raw_y1, raw_x2, raw_y2 = (float(value) * scale for value in bbox)
+    x1 = max(0.0, min(raw_x1, raw_x2))
+    y1 = max(0.0, min(raw_y1, raw_y2))
+    x2 = max(x1 + 1.0, max(raw_x1, raw_x2))
+    y2 = max(y1 + 1.0, max(raw_y1, raw_y2))
+    return BoundingBox(x1=x1, y1=y1, x2=x2, y2=y2)
 
 
 def _cell_text(value: object) -> str:
@@ -191,10 +187,13 @@ def extract_native_tables(page: pymupdf.Page, scale: float) -> tuple[OCRTable, .
         )
         if not any(cell for row in cells for cell in row):
             continue
+        non_empty_cols = [i for i in range(width) if any(row[i] for row in cells)]
+        if len(non_empty_cols) >= 2 and len(non_empty_cols) < width:
+            cells = tuple(tuple(row[i] for i in non_empty_cols) for row in cells)
         tables.append(
             OCRTable(
                 rows=cells,
-                bbox=BoundingBox(x1 * scale, y1 * scale, x2 * scale, y2 * scale),
+                bbox=_scaled_box((x1, y1, x2, y2), scale),
             )
         )
     return tuple(tables)

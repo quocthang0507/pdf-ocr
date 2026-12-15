@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QPoint, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
@@ -72,6 +72,10 @@ class NavigationDock(QWidget):
         self._session: DocumentSession | None = None
         self._show_thumbnails = True
         self._thumbnail_cache: dict[tuple[int, int, str], QIcon] = {}
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(250)
+        self._search_timer.timeout.connect(self.run_search)
         self._init_file_card()
 
         self._init_tabs()
@@ -193,7 +197,7 @@ class NavigationDock(QWidget):
         layout.addLayout(bar)
         layout.addWidget(self.search_summary_label)
         layout.addWidget(self.search_results, 1)
-        self.search_input.textChanged.connect(self.run_search)
+        self.search_input.textChanged.connect(self._schedule_search)
         self.search_input.returnPressed.connect(self.run_search)
         self.search_btn.clicked.connect(self.run_search)
         self.search_results.itemClicked.connect(self._on_search_item_clicked)
@@ -360,7 +364,9 @@ class NavigationDock(QWidget):
         self.outline_tree.clear()
         toc = session.outline()
         if not toc:
-            placeholder = QTreeWidgetItem(["(Tài liệu không có mục lục)"])
+            placeholder = QTreeWidgetItem(
+                ["Chưa có mục lục (thêm trong Bộ công cụ PDF · Ctrl+E)"]
+            )
             placeholder.setFlags(Qt.ItemFlag.NoItemFlags)
             self.outline_tree.addTopLevelItem(placeholder)
             return
@@ -377,8 +383,12 @@ class NavigationDock(QWidget):
             stack.append((level, node))
         self.outline_tree.expandAll()
 
+    def _schedule_search(self, _text: str = "") -> None:
+        self._search_timer.start()
+
     def run_search(self) -> None:
         """Search all pages in the active session and display matching snippets."""
+        self._search_timer.stop()
         self.search_results.clear()
         session = self._session
         query = self.search_input.text().strip()

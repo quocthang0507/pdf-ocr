@@ -157,3 +157,16 @@ def test_navigation_dock_caches_thumbnails_across_status_refreshes(
         assert calls == [1, 2]
     finally:
         session.close()
+
+
+def test_navigation_dock_debounces_search_input(qtbot, tmp_path: Path) -> None:
+    dock = NavigationDock()
+    qtbot.addWidget(dock)
+    session = DocumentSession(_sample_pdf(tmp_path))
+    try:
+        dock.set_session(session)
+        dock.search_input.setText("thanh toán")
+        assert dock.search_results.count() == 0
+        qtbot.waitUntil(lambda: dock.search_results.count() == 1, timeout=2000)
+    finally:
+        session.close()

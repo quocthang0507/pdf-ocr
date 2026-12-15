@@ -182,3 +182,51 @@ def test_vietocr_easyocr_and_trocr_accept_new_variants(tmp_path: Path) -> None:
     assert "rednote-hilab/dots.mocr" in {
         v for _, v in manager.list_available_models("dots_ocr")
     }
+
+
+@pytest.mark.parametrize(
+    "bad_url", ["file:///etc/passwd", "ftp://host/v1", "javascript:1"]
+)
+def test_vlm_engines_reject_non_http_api_base(bad_url: str) -> None:
+    with pytest.raises(OCREngineError):
+        ChandraOCREngine(config={"api_base": bad_url})
+    with pytest.raises(OCREngineError):
+        DotsOCREngine(config={"api_base": bad_url})
+
+
+def test_dots_ocr_restricts_trust_remote_code_to_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    captured_kwargs: list[dict[str, object]] = []
+
+    class FakeAuto:
+        @classmethod
+        def from_pretrained(cls, _ckpt: str, **kwargs: object):
+            captured_kwargs.append(dict(kwargs))
+            return SimpleNamespace(to=lambda _d: None, eval=lambda: None)
+
+    fake_transformers = SimpleNamespace(
+        AutoProcessor=FakeAuto, AutoModelForCausalLM=FakeAuto
+    )
+    fake_torch = SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False)
+    )
+    monkeypatch.setattr(
+        "src.engines.dots_ocr_engine.import_module",
+        lambda name: fake_transformers if name == "transformers" else fake_torch,
+    )
+
+    untrusted = DotsOCREngine(
+        config={"checkpoint": "evil-user/untrusted-model", "method": "hf"}
+    )
+    untrusted.load_model()
+    assert all("trust_remote_code" not in kw for kw in captured_kwargs)
+
+    captured_kwargs.clear()
+    trusted = DotsOCREngine(
+        config={"checkpoint": "rednote-hilab/dots.ocr", "method": "hf"}
+    )
+    trusted.load_model()
+    assert all(kw.get("trust_remote_code") is True for kw in captured_kwargs)

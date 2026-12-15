@@ -378,3 +378,33 @@ def test_a_cancelled_batch_can_be_started_again(qapp, documents: list[Path]) -> 
     assert queued == 3
     assert manager.wait_for_completion(TIMEOUT_MS) is True
     assert manager.progress_snapshot().completed == 3
+
+
+def test_cancel_waits_for_active_worker_before_emitting_cancelled(
+    qapp, documents: list[Path]
+) -> None:
+    started = threading.Event()
+    release = threading.Event()
+    cancelled_during_worker: list[bool] = []
+    worker_done = threading.Event()
+
+    def slow(task: PageTask) -> OCRPage:
+        started.set()
+        release.wait(timeout=5)
+        worker_done.set()
+        return _page(task)
+
+    manager = _manager(slow, pages=2, workers=1)
+    manager.cancelled.connect(
+        lambda _p: cancelled_during_worker.append(not worker_done.is_set())
+    )
+    manager.start(documents[:1])
+    assert started.wait(timeout=5) is True
+
+    manager.cancel()
+    qapp.processEvents()
+    assert cancelled_during_worker == []  # Still draining active worker
+
+    release.set()
+    assert manager.wait_for_completion(TIMEOUT_MS) is True
+    assert cancelled_during_worker == [False]

@@ -107,8 +107,6 @@ class BatchManager(QObject):
         self._control = BatchControl()
         self._lock = threading.Lock()
         self._signals = WorkerSignals(self)
-        self._signals.page_finished.connect(self._on_page_finished)
-        self._signals.page_failed.connect(self._on_page_failed)
         self._completed = 0
         self._failed = 0
         self._total = 0
@@ -116,6 +114,9 @@ class BatchManager(QObject):
         self._started_at = self._clock()
         self._running = False
         self._closed = False
+        self._cancel_requested = False
+        self._run_id = 0
+        self._active_workers = 0
 
     # -- lifecycle --------------------------------------------------------
 
@@ -127,13 +128,28 @@ class BatchManager(QObject):
         tasks = self._plan(paths)
         # A new batch never inherits the previous one's pause or cancel.
         self._control = BatchControl()
+        run_signals = WorkerSignals(self)
         with self._lock:
+            self._run_id += 1
+            run_id = self._run_id
+            self._signals = run_signals
             self._completed = 0
             self._failed = 0
             self._total = len(tasks)
             self._started_at = self._clock()
             self._running = bool(tasks)
             self._closed = False
+            self._cancel_requested = False
+            self._active_workers = len(tasks)
+        run_signals.page_finished.connect(
+            lambda task, page, rid=run_id: self._on_page_finished(task, page, rid)
+        )
+        run_signals.page_failed.connect(
+            lambda task, message, rid=run_id: self._on_page_failed(task, message, rid)
+        )
+        run_signals.worker_finished.connect(
+            lambda rid=run_id: self._on_worker_exited(rid)
+        )
         if not tasks:
             self.finished.emit(self.progress_snapshot())
             return 0
@@ -142,7 +158,7 @@ class BatchManager(QObject):
                 OCRWorker(
                     task,
                     self._processor,
-                    self._signals,
+                    run_signals,
                     device=self._device,
                     control=self._control,
                 )
@@ -214,10 +230,14 @@ class BatchManager(QObject):
         logger.info("Đã tiếp tục xử lý hàng loạt.")
 
     def cancel(self) -> None:
-        """Drop every page that has not started; nothing is left half written."""
+        """Drop every page that has not started; wait for active workers to drain."""
         self._control.cancel()
         logger.info("Đã hủy xử lý hàng loạt.")
-        self._close(self.cancelled)
+        with self._lock:
+            self._cancel_requested = True
+            should_close_now = self._active_workers <= 0
+        if should_close_now:
+            self._close(self.cancelled)
 
     # -- progress ---------------------------------------------------------
 
@@ -230,23 +250,42 @@ class BatchManager(QObject):
                 self._clock() - self._started_at,
             )
 
-    def _on_page_finished(self, task: PageTask, page: OCRPage) -> None:
+    def _on_page_finished(
+        self, task: PageTask, page: OCRPage, run_id: int | None = None
+    ) -> None:
         with self._lock:
+            if run_id is not None and run_id != self._run_id:
+                return
             self._completed += 1
         self.page_ready.emit(task, page)
         self._publish()
 
-    def _on_page_failed(self, task: PageTask, message: str) -> None:
+    def _on_page_failed(
+        self, task: PageTask, message: str, run_id: int | None = None
+    ) -> None:
         with self._lock:
+            if run_id is not None and run_id != self._run_id:
+                return
             self._failed += 1
         self.page_failed.emit(task, message)
         self._publish()
+
+    def _on_worker_exited(self, run_id: int) -> None:
+        with self._lock:
+            if run_id != self._run_id:
+                return
+            self._active_workers = max(0, self._active_workers - 1)
+            should_emit_cancel = self._cancel_requested and self._active_workers == 0
+        if should_emit_cancel:
+            self._close(self.cancelled)
 
     def _publish(self) -> None:
         snapshot = self.progress_snapshot()
         self.progress.emit(snapshot)
         if snapshot.is_finished:
-            self._close(self.finished)
+            with self._lock:
+                cancelled = self._cancel_requested
+            self._close(self.cancelled if cancelled else self.finished)
 
     def _close(self, outcome: SignalInstance) -> None:
         """Announce the end of a batch exactly once, however it ended."""

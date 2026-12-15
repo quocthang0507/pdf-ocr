@@ -39,6 +39,7 @@ class BatchStatusBar(QStatusBar):
 
     pause_toggled = Signal(bool)
     cancel_requested = Signal()
+    details_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -54,6 +55,8 @@ class BatchStatusBar(QStatusBar):
         self.progress_bar.setFixedHeight(12)
         self.pause_button = _button(self, PAUSE_LABEL, "batch_pause")
         self.cancel_button = _button(self, "Hủy", "batch_cancel")
+        self.details_button = _button(self, "Chi tiết…", "batch_details")
+        self.details_button.setVisible(False)
         self._paused = False
         controls = QWidget(self)
         controls.setObjectName("batch_controls_container")
@@ -64,14 +67,19 @@ class BatchStatusBar(QStatusBar):
         row.addWidget(self.count_label)
         row.addWidget(self.eta_label)
         row.addWidget(self.progress_bar)
+        row.addWidget(self.details_button)
         row.addWidget(self.pause_button)
         row.addWidget(self.cancel_button)
         self.addPermanentWidget(controls)
+        self.details_button.clicked.connect(self.details_requested)
         self.pause_button.clicked.connect(self._toggle_pause)
         self.cancel_button.clicked.connect(self._request_cancel)
         self.set_running(False)
 
     # -- state ------------------------------------------------------------
+
+    def set_details_available(self, available: bool) -> None:
+        self.details_button.setVisible(available)
 
     def set_running(self, running: bool) -> None:
         """Only show the bar and enable the controls while a batch is live."""
@@ -83,6 +91,7 @@ class BatchStatusBar(QStatusBar):
             self.progress_bar.setValue(0)
             self.count_label.setText("")
             self.eta_label.setText("")
+            self.details_button.setVisible(True)
         self._paused = False
         self.pause_button.setText(PAUSE_LABEL)
 

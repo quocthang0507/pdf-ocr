@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import re
+import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from html.parser import HTMLParser
@@ -283,6 +284,13 @@ def _line_to_words(line_text: str, line_box: BoundingBox) -> tuple[OCRWord, ...]
     return tuple(words)
 
 
+def _valid_api_base(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    parsed = urllib.parse.urlparse(value.strip())
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
+
 @register_engine(
     "chandra",
     "Chandra OCR",
@@ -295,9 +303,7 @@ class ChandraOCREngine(BaseOCREngine):
         "checkpoint": ConfigField(DEFAULT_CHANDRA_CHECKPOINT, _valid_checkpoint),
         "method": ConfigField("hf", _valid_method),
         "prompt_type": ConfigField("ocr_layout", _valid_prompt_type),
-        "api_base": ConfigField(
-            DEFAULT_VLLM_URL, lambda v: isinstance(v, str) and bool(v.strip())
-        ),
+        "api_base": ConfigField(DEFAULT_VLLM_URL, _valid_api_base),
         "max_new_tokens": ConfigField(
             2048, lambda v: type(v) is int and 64 <= v <= 16384
         ),
@@ -429,7 +435,12 @@ class ChandraOCREngine(BaseOCREngine):
         buf = io.BytesIO()
         pil_image.save(buf, format="PNG")
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        url = str(self._config["api_base"]).rstrip("/") + "/chat/completions"
+        api_base = str(self._config["api_base"]).strip()
+        if not _valid_api_base(api_base):
+            raise OCREngineError(
+                "Địa chỉ API vLLM phải sử dụng giao thức http/https hợp lệ."
+            )
+        url = api_base.rstrip("/") + "/chat/completions"
         payload = json.dumps(
             {
                 "model": str(self._config["checkpoint"]),

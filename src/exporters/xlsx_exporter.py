@@ -14,6 +14,15 @@ from src.core.models import OCRDocument, OCRTable
 from src.exporters.base_exporter import BaseExporter
 from src.exporters.exporter_registry import register_exporter
 
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _sanitize_cell_value(value: str) -> str:
+    """Prefix formula-triggering characters so Excel treats OCR text as literal."""
+    if value.startswith(_FORMULA_PREFIXES):
+        return f"'{value}"
+    return value
+
 
 @register_exporter("xlsx", "Microsoft Excel", extensions=(".xlsx",))
 class XLSXExporter(BaseExporter):
@@ -70,7 +79,11 @@ class XLSXExporter(BaseExporter):
         border = Border(left=thin, right=thin, top=thin, bottom=thin)
         for row_index, row in enumerate(table.rows, start=1):
             for column_index, value in enumerate(row, start=1):
-                cell = sheet.cell(row=row_index, column=column_index, value=value)
+                cell = sheet.cell(
+                    row=row_index,
+                    column=column_index,
+                    value=_sanitize_cell_value(value),
+                )
                 cell.font = Font(
                     name="Arial",
                     size=10,
@@ -109,7 +122,9 @@ class XLSXExporter(BaseExporter):
         sheet.column_dimensions["A"].width = 100
         row_index = 1
         if document.title:
-            sheet.cell(row=row_index, column=1, value=document.title)
+            sheet.cell(
+                row=row_index, column=1, value=_sanitize_cell_value(document.title)
+            )
             sheet.cell(row=row_index, column=1).font = Font(
                 name="Arial", size=14, bold=True
             )
@@ -117,7 +132,9 @@ class XLSXExporter(BaseExporter):
         for page in document.pages:
             for block in sorted(page.blocks, key=lambda item: item.reading_order):
                 if block.text:
-                    sheet.cell(row=row_index, column=1, value=block.text)
+                    sheet.cell(
+                        row=row_index, column=1, value=_sanitize_cell_value(block.text)
+                    )
                     sheet.cell(row=row_index, column=1).alignment = Alignment(
                         wrap_text=True, vertical="top"
                     )

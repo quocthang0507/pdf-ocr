@@ -111,6 +111,8 @@ def _cells_in(
                 column_span=right - left,
             )
         )
+    if not cells:
+        return []
     row_count = max(cell.row + cell.row_span for cell in cells)
     column_count = max(cell.column + cell.column_span for cell in cells)
     if row_count < _MIN_GRID or column_count < _MIN_GRID:

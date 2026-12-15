@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import inspect
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from html.parser import HTMLParser
 from importlib import import_module
 from typing import Any
@@ -355,6 +355,18 @@ class PaddleOCREngine(BaseOCREngine):
         return OCRTable(rows=rows, bbox=self._table_bbox(bbox_value))
 
     @staticmethod
+    def _pad_rows(rows: Sequence[Sequence[str]]) -> tuple[tuple[str, ...], ...]:
+        if not rows:
+            return ()
+        width = max((len(row) for row in rows), default=0)
+        if width == 0:
+            return ()
+        return tuple(
+            tuple(str(row[i]) if i < len(row) else "" for i in range(width))
+            for row in rows
+        )
+
+    @staticmethod
     def _table_rows(content: dict[str, Any]) -> tuple[tuple[str, ...], ...]:
         rows = content.get("rows")
         if isinstance(rows, list):
@@ -363,7 +375,9 @@ class PaddleOCREngine(BaseOCREngine):
                 for row in rows
             ):
                 return ()
-            return tuple(tuple(str(cell) for cell in row) for row in rows)
+            return PaddleOCREngine._pad_rows(
+                [[str(cell) for cell in row] for row in rows]
+            )
         cells = content.get("cells")
         if isinstance(cells, list) and cells:
             return PaddleOCREngine._rows_from_cells(cells)
@@ -371,7 +385,7 @@ class PaddleOCREngine(BaseOCREngine):
         if isinstance(html, str) and len(html) <= _MAX_TABLE_HTML_CHARS:
             parser = _TableHTMLParser()
             parser.feed(html)
-            return tuple(tuple(row) for row in parser.rows)
+            return PaddleOCREngine._pad_rows(parser.rows)
         return ()
 
     @staticmethod
@@ -407,10 +421,10 @@ class PaddleOCREngine(BaseOCREngine):
     @staticmethod
     def _table_bbox(value: object) -> BoundingBox:
         if isinstance(value, (tuple, list)) and len(value) == 4:
-            coordinates = [max(0.0, float(item)) for item in value]
-            return BoundingBox(
-                coordinates[0], coordinates[1], coordinates[2], coordinates[3]
-            )
+            coords = [max(0.0, float(item)) for item in value]
+            x1, x2 = min(coords[0], coords[2]), max(coords[0], coords[2])
+            y1, y2 = min(coords[1], coords[3]), max(coords[1], coords[3])
+            return BoundingBox(x1, y1, max(x1 + 1.0, x2), max(y1 + 1.0, y2))
         return BoundingBox(0, 0, 1, 1)
 
     def _unload_model(self) -> None:

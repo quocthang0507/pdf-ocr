@@ -21,6 +21,7 @@ from src.engines.base_engine import BaseOCREngine, ConfigField
 from src.engines.chandra_engine import (
     _ChandraHTMLParser,
     _text_to_lines,
+    _valid_api_base,
     parse_chandra_output,
 )
 from src.engines.engine_registry import register_engine
@@ -29,6 +30,13 @@ from src.utils.image_utils import ndarray_to_pil
 
 DEFAULT_DOTS_CHECKPOINT = "rednote-hilab/dots.ocr"
 DEFAULT_VLLM_URL = "http://localhost:8000/v1"
+_TRUSTED_REMOTE_CODE_CHECKPOINTS = frozenset(
+    {
+        "rednote-hilab/dots.ocr",
+        "rednote-hilab/dots.mocr",
+        "dots-studio/dots.ocr",
+    }
+)
 
 DOTS_LAYOUT_PROMPT = (
     "Please output the layout information from the PDF image, including each "
@@ -192,14 +200,13 @@ class DotsOCREngine(BaseOCREngine):
         "checkpoint": ConfigField(DEFAULT_DOTS_CHECKPOINT, _valid_checkpoint),
         "method": ConfigField("hf", _valid_method),
         "prompt_mode": ConfigField("layout_all", _valid_prompt_mode),
-        "api_base": ConfigField(
-            DEFAULT_VLLM_URL, lambda v: isinstance(v, str) and bool(v.strip())
-        ),
+        "api_base": ConfigField(DEFAULT_VLLM_URL, _valid_api_base),
         "max_new_tokens": ConfigField(
             4096, lambda v: type(v) is int and 64 <= v <= 24000
         ),
         "device": ConfigField("cpu", _valid_device),
         "use_tables": ConfigField(True, lambda v: type(v) is bool),
+        "allow_remote_code": ConfigField(False, lambda v: type(v) is bool),
     }
 
     def __init__(
@@ -233,8 +240,13 @@ class DotsOCREngine(BaseOCREngine):
         transformers = import_module("transformers")
         torch = import_module("torch")
         checkpoint, is_local = self._resolve_checkpoint()
+        raw_checkpoint = str(self._config["checkpoint"]).strip()
+        trust_remote = (
+            raw_checkpoint in _TRUSTED_REMOTE_CODE_CHECKPOINTS
+            or bool(self._config.get("allow_remote_code", False))
+        )
         kwargs: dict[str, Any] = {
-            "trust_remote_code": True,
+            **({"trust_remote_code": True} if trust_remote else {}),
             **({"local_files_only": True} if is_local else {}),
         }
         self._processor = transformers.AutoProcessor.from_pretrained(
@@ -306,7 +318,12 @@ class DotsOCREngine(BaseOCREngine):
         buf = io.BytesIO()
         pil_image.save(buf, format="PNG")
         b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        url = str(self._config["api_base"]).rstrip("/") + "/chat/completions"
+        api_base = str(self._config["api_base"]).strip()
+        if not _valid_api_base(api_base):
+            raise OCREngineError(
+                "Địa chỉ API vLLM phải sử dụng giao thức http/https hợp lệ."
+            )
+        url = api_base.rstrip("/") + "/chat/completions"
         payload = json.dumps(
             {
                 "model": str(self._config["checkpoint"]),

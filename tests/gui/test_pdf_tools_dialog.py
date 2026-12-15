@@ -7,7 +7,7 @@ from pathlib import Path
 import pymupdf
 import pytest
 from PIL import Image
-from PySide6.QtWidgets import QFileDialog
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from src.gui.dialogs.pdf_tools_dialog import PDFToolsDialog, parse_page_range
 
@@ -50,7 +50,7 @@ def test_pdf_tools_dialog_rotates_and_reorders_pages(qtbot, tmp_path: Path) -> N
 
 
 def test_pdf_tools_dialog_adds_annotations_stamp_and_redaction(
-    qtbot, tmp_path: Path
+    qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pdf_path = _create_pdf(tmp_path / "annot.pdf", pages=1)
     stamp = tmp_path / "stamp.png"
@@ -71,10 +71,33 @@ def test_pdf_tools_dialog_adds_annotations_stamp_and_redaction(
         assert len(list(doc[0].annots() or [])) >= 2
         assert len(doc[0].get_images()) == 1
 
-    # Now redact the region containing confidential-1
+    # Now confirm and redact the region containing confidential-1
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes
+    )
     dlg.redact_btn.click()
     with pymupdf.open(str(pdf_path)) as doc:
         assert "confidential-1" not in doc[0].get_text("text")
+
+
+def test_pdf_tools_dialog_cancelling_delete_or_redact_preserves_pdf(
+    qtbot, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pdf_path = _create_pdf(tmp_path / "guard.pdf", pages=2)
+    dlg = PDFToolsDialog(
+        pdf_path, current_page=1, selection_norm=(0.05, 0.10, 0.85, 0.22)
+    )
+    qtbot.addWidget(dlg)
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No
+    )
+
+    dlg.delete_pages_btn.click()
+    dlg.redact_btn.click()
+
+    with pymupdf.open(str(pdf_path)) as doc:
+        assert len(doc) == 2
+        assert "confidential-1" in doc[0].get_text("text")
 
 
 def test_pdf_tools_dialog_updates_metadata_and_bookmarks(qtbot, tmp_path: Path) -> None:

@@ -11,7 +11,6 @@ from PySide6.QtGui import (
     QBrush,
     QColor,
     QContextMenuEvent,
-    QFont,
     QKeyEvent,
     QKeySequence,
     QMouseEvent,
@@ -24,14 +23,19 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QFrame,
     QGraphicsItem,
     QGraphicsPixmapItem,
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsSceneHoverEvent,
     QGraphicsView,
+    QHBoxLayout,
+    QLabel,
     QMenu,
+    QPushButton,
     QStyleOptionGraphicsItem,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -159,6 +163,8 @@ class DocumentCanvas(QGraphicsView):
     zoom_changed = Signal(float)
     page_step_requested = Signal(int)
     region_mode_cancelled = Signal()
+    open_file_requested = Signal()
+    open_folder_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -184,6 +190,62 @@ class DocumentCanvas(QGraphicsView):
         self._fit_mode: str | None = "page"
         self._last_page_step_time = 0.0
         self.scene().selectionChanged.connect(self._publish_selection)
+        self._init_empty_state()
+
+    def _init_empty_state(self) -> None:
+        self.empty_state_card = QFrame(self.viewport())
+        self.empty_state_card.setObjectName("empty_state_card")
+        title = QLabel("Kéo & thả tệp PDF hoặc hình ảnh vào đây", self.empty_state_card)
+        title.setObjectName("empty_state_title")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        title.setWordWrap(True)
+        hint = QLabel(
+            "Nhấn Ctrl+O để mở tệp · Ctrl+Shift+O để mở thư mục\n"
+            "Nhấn F5 để chạy OCR · Ctrl+R để chọn vùng nhận diện",
+            self.empty_state_card,
+        )
+        hint.setObjectName("empty_state_hint")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setWordWrap(True)
+        self.empty_open_file_btn = QPushButton("Mở tài liệu…", self.empty_state_card)
+        self.empty_open_file_btn.setObjectName("empty_open_file_button")
+        self.empty_open_file_btn.setDefault(True)
+        self.empty_open_folder_btn = QPushButton("Mở thư mục…", self.empty_state_card)
+        self.empty_open_folder_btn.setObjectName("empty_open_folder_button")
+        self.empty_open_file_btn.clicked.connect(self.open_file_requested)
+        self.empty_open_folder_btn.clicked.connect(self.open_folder_requested)
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        actions.addStretch(1)
+        actions.addWidget(self.empty_open_file_btn)
+        actions.addWidget(self.empty_open_folder_btn)
+        actions.addStretch(1)
+        layout = QVBoxLayout(self.empty_state_card)
+        layout.setContentsMargins(24, 22, 24, 22)
+        layout.setSpacing(10)
+        layout.addWidget(title)
+        layout.addWidget(hint)
+        layout.addLayout(actions)
+        self._position_empty_state()
+
+    def _position_empty_state(self) -> None:
+        vp = self.viewport().rect()
+        if vp.width() < 200 or vp.height() < 140:
+            self.empty_state_card.setVisible(False)
+            return
+        self.empty_state_card.setVisible(self._page_item is None)
+        if self._page_item is not None:
+            return
+        card_w = min(440, max(240, vp.width() - 48))
+        self.empty_state_card.setFixedWidth(card_w)
+        self.empty_state_card.adjustSize()
+        card_h = self.empty_state_card.sizeHint().height()
+        self.empty_state_card.setGeometry(
+            max(0, (vp.width() - card_w) // 2),
+            max(0, (vp.height() - card_h) // 2),
+            card_w,
+            card_h,
+        )
 
     # -- page content -----------------------------------------------------
 
@@ -198,6 +260,7 @@ class DocumentCanvas(QGraphicsView):
         self._page_item = self.scene().addPixmap(pixmap)
         self._page_item.setZValue(0)
         self.scene().setSceneRect(QRectF(pixmap.rect()))
+        self._position_empty_state()
         self.reset_zoom()
         self.viewport().update()
 
@@ -231,6 +294,7 @@ class DocumentCanvas(QGraphicsView):
         self.scene().clear()
         self._page_item = None
         self.scene().setSceneRect(QRectF())
+        self._position_empty_state()
         self.viewport().update()
 
     def block_items(self) -> list[BlockItem]:
@@ -250,50 +314,6 @@ class DocumentCanvas(QGraphicsView):
         self, painter: QPainter, rect: QRectF | QRect
     ) -> None:
         super().drawBackground(painter, rect)
-        if self._page_item is not None:
-            return
-        viewport_rect = QRectF(self.viewport().rect())
-        if viewport_rect.width() < 160 or viewport_rect.height() < 120:
-            return
-        painter.save()
-        painter.resetTransform()
-        card_w = min(420.0, viewport_rect.width() - 48.0)
-        card_h = min(190.0, viewport_rect.height() - 48.0)
-        card = QRectF(
-            (viewport_rect.width() - card_w) / 2.0,
-            (viewport_rect.height() - card_h) / 2.0,
-            card_w,
-            card_h,
-        )
-        border_pen = QPen(QColor(120, 140, 170, 110), 1.5, Qt.PenStyle.DashLine)
-        painter.setPen(border_pen)
-        painter.setBrush(QBrush(QColor(120, 140, 170, 18)))
-        painter.drawRoundedRect(card, 14.0, 14.0)
-
-        title_font = QFont(self.font())
-        title_font.setPointSize(max(11, title_font.pointSize() + 2))
-        title_font.setBold(True)
-        painter.setFont(title_font)
-        painter.setPen(QColor(148, 163, 184, 220))
-        title_rect = QRectF(card.left() + 16, card.top() + 28, card.width() - 32, 36)
-        painter.drawText(
-            title_rect,
-            int(Qt.AlignmentFlag.AlignCenter),
-            "Kéo & thả tệp PDF hoặc hình ảnh vào đây",
-        )
-
-        sub_font = QFont(self.font())
-        sub_font.setPointSize(max(9, sub_font.pointSize()))
-        painter.setFont(sub_font)
-        painter.setPen(QColor(148, 163, 184, 175))
-        sub_rect = QRectF(card.left() + 20, card.top() + 74, card.width() - 40, 84)
-        painter.drawText(
-            sub_rect,
-            int(Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap),
-            "Nhấn Ctrl+O để mở tệp · Ctrl+Shift+O để mở thư mục\n"
-            "Nhấn F5 để chạy OCR · Ctrl+R để chọn vùng nhận diện",
-        )
-        painter.restore()
 
     # -- selection --------------------------------------------------------
 
@@ -424,7 +444,6 @@ class DocumentCanvas(QGraphicsView):
         self, event: QContextMenuEvent, item: BlockItem
     ) -> None:
         self.select_block(item.index)
-        self.block_selected.emit(item.index)
         menu = QMenu(self)
         actions = [
             ("copy_block_text", "Sao chép nội dung văn bản (Ctrl+C)"),
@@ -452,7 +471,6 @@ class DocumentCanvas(QGraphicsView):
             super().mousePressEvent(event)
             if clicked is not None:
                 self.select_block(clicked.index)
-                self.block_selected.emit(clicked.index)
             return
         if not self._region_mode or event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
@@ -520,6 +538,7 @@ class DocumentCanvas(QGraphicsView):
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
         """Keep a fitted page fitted: the first fit often runs before layout."""
         super().resizeEvent(event)
+        self._position_empty_state()
         if self._fit_mode == "width":
             self._fit_width()
         elif self._fit_mode == "page":

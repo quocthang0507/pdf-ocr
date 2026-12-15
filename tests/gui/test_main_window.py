@@ -922,6 +922,7 @@ def test_selecting_search_result_in_navigation_dock_navigates_and_highlights_que
     window = _recognised_window(qtbot, settings, tmp_path)
 
     window.navigation_dock.search_input.setText("kết-quả-2")
+    window.navigation_dock.run_search()
     assert window.navigation_dock.search_results.count() == 1
     item = window.navigation_dock.search_results.item(0)
     assert item is not None
@@ -1029,3 +1030,34 @@ def test_tool_bar_shows_every_label_when_there_is_room(
     qtbot.wait(50)
 
     assert all(window.tool_bar.label_shown(key) for key in ("zoom_in", "settings"))
+
+
+def test_shortcuts_help_and_reading_color_mode_actions(window: MainWindow) -> None:
+    assert "shortcuts_help" in window.command_actions
+    assert window.command_actions["shortcuts_help"].shortcut() == QKeySequence("F1")
+    normal = window.command_actions["color_mode_normal"]
+    sepia = window.command_actions["color_mode_sepia"]
+    night = window.command_actions["color_mode_night"]
+    assert normal.isCheckable() and sepia.isCheckable() and night.isCheckable()
+    assert normal.isChecked() is True
+    sepia.trigger()
+    assert sepia.isChecked() is True
+    assert normal.isChecked() is False
+
+
+def test_restore_session_reopens_last_file_and_page(
+    qtbot, settings: QSettings, tmp_path: Path
+) -> None:
+    doc = _pdf(tmp_path, "phien.pdf", pages=3)
+    first = MainWindow(settings=settings)
+    qtbot.addWidget(first)
+    first.open_path(doc)
+    first.go_to_page(2)
+    first.save_session()
+    first.close()
+
+    second = MainWindow(settings=settings)
+    qtbot.addWidget(second)
+    assert second.current_path == doc.resolve()
+    assert second.document_session is not None
+    assert second.document_session.current_page == 2

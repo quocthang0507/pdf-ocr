@@ -49,19 +49,22 @@ class OCRWorker(QRunnable):
         self.setAutoDelete(True)
 
     def run(self) -> None:
-        if self._control is not None and not self._control.wait_while_paused():
-            return
         try:
-            page = self._processor(self.task)
-            self._signals.page_finished.emit(self.task, page)
-        except PDFOCRError as error:
-            logger.warning("Trang {} thất bại: {}", self.task.page_number, error)
-            self._signals.page_failed.emit(self.task, str(error))
-        except Exception:
-            logger.exception("Trang {} gặp lỗi không mong đợi.", self.task.page_number)
-            self._signals.page_failed.emit(self.task, PDFOCRError.default_message)
+            if self._control is not None and not self._control.wait_while_paused():
+                return
+            try:
+                page = self._processor(self.task)
+                self._signals.page_finished.emit(self.task, page)
+            except PDFOCRError as error:
+                logger.warning("Trang {} thất bại: {}", self.task.page_number, error)
+                self._signals.page_failed.emit(self.task, str(error))
+            except Exception:
+                logger.exception(
+                    "Trang {} gặp lỗi không mong đợi.", self.task.page_number
+                )
+                self._signals.page_failed.emit(self.task, PDFOCRError.default_message)
         finally:
-            self.release_memory()
+            self._signals.worker_finished.emit()
 
     def release_memory(self) -> None:
         """Free the accelerator cache and collect garbage before the next page."""

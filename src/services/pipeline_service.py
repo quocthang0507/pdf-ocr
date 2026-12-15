@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -29,7 +30,12 @@ from src.core.preprocessor import (
 from src.core.table_detector import detect_ruled_tables
 from src.core.table_extractor import TableExtractor
 from src.engines.base_engine import BaseOCREngine
-from src.engines.engine_registry import engine_session, release_accelerator_memory
+from src.engines.engine_registry import (
+    EngineRegistry,
+    engine_session,
+    release_accelerator_memory,
+)
+from src.services.device_service import resolve_device
 from src.services.weights_manager import ModelWeightsManager
 from src.utils.logger import logger
 
@@ -161,6 +167,8 @@ class PageSession:
         self._stack = ExitStack()
         self._engines: dict[str, BaseOCREngine] = {}
         self._documents: dict[str, _OpenDocument] = {}
+        self._lock = threading.RLock()
+        self._closed = False
 
     def __enter__(self) -> PageSession:
         return self
@@ -175,40 +183,50 @@ class PageSession:
 
     def close(self) -> None:
         """Unload every engine and document, then hand the memory back."""
-        self._documents.clear()
-        self._engines.clear()
-        self._stack.close()
-        release_accelerator_memory(self._device)
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._documents.clear()
+            self._engines.clear()
+            self._stack.close()
+            release_accelerator_memory(self._device)
 
     def page_count(self, file_path: str | Path) -> int:
-        return int(self._open(file_path).loader.page_count)
+        with self._lock:
+            return int(self._open(file_path).loader.page_count)
 
     def recognise(self, file_path: str | Path, page_number: int) -> OCRPage:
         """Recognise one page, freeing its working memory before returning."""
-        try:
-            document = self._open(file_path)
-            page = self._service.recognise_page(
-                document,
-                page_number,
-                self._engine_ids,
-                self._device,
-                self._dpi,
-                self._config,
-                self._stack,
-                self._engines,
-                self._page_options,
-            )
-            return self._service.postprocessor.process_page(
-                page, spell_check=self._page_options.spell_check
-            )
-        except PDFOCRError:
-            raise
-        except Exception as error:
-            raise PDFOCRError("Không thể nhận diện trang tài liệu.") from error
-        finally:
-            release_accelerator_memory(self._device)
+        with self._lock:
+            if self._closed:
+                raise PDFOCRError("Phiên xử lý OCR đã đóng.")
+            try:
+                document = self._open(file_path)
+                page = self._service.recognise_page(
+                    document,
+                    page_number,
+                    self._engine_ids,
+                    self._device,
+                    self._dpi,
+                    self._config,
+                    self._stack,
+                    self._engines,
+                    self._page_options,
+                )
+                return self._service.postprocessor.process_page(
+                    page, spell_check=self._page_options.spell_check
+                )
+            except PDFOCRError:
+                raise
+            except Exception as error:
+                raise PDFOCRError("Không thể nhận diện trang tài liệu.") from error
+            finally:
+                release_accelerator_memory(self._device)
 
     def _open(self, file_path: str | Path) -> _OpenDocument:
+        if self._closed:
+            raise PDFOCRError("Phiên xử lý OCR đã đóng.")
         key = str(file_path)
         document = self._documents.get(key)
         if document is None:
@@ -260,10 +278,11 @@ class PipelineService:
     ) -> PageSession:
         """Open a session that recognises pages individually for batch work."""
         self._validate_options(engine_id, fallback_engine_ids, dpi)
+        resolved_device = resolve_device(device) if device == "auto" else device
         return PageSession(
             self,
             engine_ids=(engine_id, *fallback_engine_ids),
-            device=device,
+            device=resolved_device,
             dpi=dpi,
             engine_config=engine_config,
             page_options=page_options,
@@ -330,11 +349,12 @@ class PipelineService:
     ) -> OCRDocument:
         """Process one PDF/image and hide unexpected implementation failures."""
         self._validate_options(engine_id, fallback_engine_ids, dpi)
+        resolved_device = resolve_device(device) if device == "auto" else device
         try:
             document = self._run(
                 file_path,
                 (engine_id, *fallback_engine_ids),
-                device,
+                resolved_device,
                 dpi,
                 engine_config,
             )
@@ -435,16 +455,20 @@ class PipelineService:
         options = options or PageOptions()
         image = self._preprocess(loaded.image, options.preprocessing)
         last_error: PDFOCRError | None = None
-        for engine_id in engine_ids:
+        for index, engine_id in enumerate(engine_ids):
             try:
                 engine = engines.get(engine_id)
                 if engine is None:
+                    engine_cfg = config
+                    if config and index > 0:
+                        schema = EngineRegistry.get_class(engine_id).CONFIG_SCHEMA
+                        engine_cfg = {k: v for k, v in config.items() if k in schema}
                     engine = stack.enter_context(
                         engine_session(
                             engine_id,
                             device=device,
                             weights_manager=self._weights_manager,
-                            config=config,
+                            config=engine_cfg,
                         )
                     )
                     engines[engine_id] = engine

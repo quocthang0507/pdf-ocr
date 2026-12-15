@@ -130,3 +130,43 @@ def test_markdown_and_text_place_each_table_once_in_reading_order(
     assert markdown.index("Trước bảng") < markdown.index("| Mặt hàng |")
     assert markdown.index("| Sổ tay | 12 |") < markdown.index("Sau bảng")
     assert text.index("Mặt hàng\tSố lượng") < text.index("Sau bảng")
+
+
+def test_markdown_formats_headings_captions_and_preserves_paragraph_newlines(
+    tmp_path: Path,
+) -> None:
+    box = BoundingBox(10, 10, 400, 50)
+    h1 = OCRBlock(
+        (OCRLine((OCRWord("Mục I", box),), box),),
+        box,
+        block_type=BlockType.HEADING_1,
+        reading_order=0,
+    )
+    h2 = OCRBlock(
+        (OCRLine((OCRWord("Mục 1.1", box),), box),),
+        box,
+        block_type=BlockType.HEADING_2,
+        reading_order=1,
+    )
+    body = OCRBlock(
+        (OCRLine((OCRWord("Dòng 1\nDòng 2", box),), box),),
+        box,
+        block_type=BlockType.TEXT,
+        reading_order=2,
+    )
+    caption = OCRBlock(
+        (OCRLine((OCRWord("Hình 1", box),), box),),
+        box,
+        block_type=BlockType.CAPTION,
+        reading_order=3,
+    )
+    doc = OCRDocument(pages=(OCRPage(1, 500, 700, blocks=(h1, h2, body, caption)),))
+    out = tmp_path / "structured.md"
+    MarkdownExporter().export(doc, out)
+
+    md = out.read_text(encoding="utf-8")
+    assert "## Mục I\n" in md
+    assert "### Mục 1.1\n" in md
+    assert "Dòng 1\nDòng 2\n" in md
+    assert "<br>" not in md
+    assert "*Hình 1*\n" in md

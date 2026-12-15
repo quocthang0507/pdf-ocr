@@ -219,3 +219,20 @@ def test_settings_store_persists_and_restores_ocr_pages_by_file_fingerprint(
 
     store.clear_ocr_pages(doc_file)
     assert store.load_ocr_pages(doc_file) == {}
+
+
+def test_ocr_cache_evicts_oldest_entries_beyond_limit(
+    store: SettingsStore, tmp_path: Path
+) -> None:
+    from src.core.models import OCRPage
+
+    files = []
+    for i in range(3):
+        f = tmp_path / f"doc_{i}.pdf"
+        f.write_bytes(f"%PDF-1.7 {i}".encode())
+        files.append(f)
+        store.save_ocr_pages(f, [OCRPage(1, 200, 300)], max_entries=2)
+
+    assert store.load_ocr_pages(files[0]) == {}
+    assert 1 in store.load_ocr_pages(files[1])
+    assert 1 in store.load_ocr_pages(files[2])

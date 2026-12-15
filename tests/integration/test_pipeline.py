@@ -161,3 +161,65 @@ def test_wraps_unexpected_failures_without_leaking_internal_details() -> None:
 
     assert "secret filesystem detail" not in str(caught.value)
     assert isinstance(caught.value.__cause__, RuntimeError)
+
+
+@pytest.mark.integration
+def test_fallback_filters_primary_only_engine_config(
+    mixed_pdf: Path, tmp_path: Path
+) -> None:
+    class StrictPrimaryEngine(BaseOCREngine):
+        CONFIG_SCHEMA = {
+            "device": ConfigField("cpu", lambda value: value in {"cpu", "cuda"}),
+            "primary_only_flag": ConfigField(
+                True, lambda value: isinstance(value, bool)
+            ),
+        }
+
+        def _load_model(self) -> None:
+            return
+
+        def _recognize(self, image: object, page_number: int) -> OCRPage:
+            raise OCREngineError("primary failed")
+
+        def _unload_model(self) -> None:
+            return
+
+    _register_engines()
+    EngineRegistry.register("strict_primary", "Strict", "Primary")(StrictPrimaryEngine)
+    service = PipelineService(
+        weights_manager=ModelWeightsManager(tmp_path / "weights"),
+        preprocessor=lambda image: image,
+    )
+
+    document = service.process(
+        mixed_pdf,
+        engine_id="strict_primary",
+        fallback_engine_ids=("pipeline_ok",),
+        device="auto",
+        dpi=72,
+        engine_config={"primary_only_flag": False},
+    )
+
+    assert document.pages[1].blocks[0].text == "hoc"
+    assert SuccessfulPipelineEngine.recognize_count == 1
+
+
+@pytest.mark.integration
+def test_page_session_serializes_concurrent_recognise_calls(
+    mixed_pdf: Path, tmp_path: Path
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    _register_engines()
+    service = PipelineService(
+        weights_manager=ModelWeightsManager(tmp_path / "weights"),
+        preprocessor=lambda image: image,
+    )
+    with service.open_page_session(
+        engine_id="pipeline_ok", device="auto", dpi=72
+    ) as session:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            pages = list(
+                pool.map(lambda p: session.recognise(mixed_pdf, p), [1, 2, 1, 2])
+            )
+    assert [p.page_number for p in pages] == [1, 2, 1, 2]

@@ -47,6 +47,8 @@ from src.gui.window_helpers import (
     DEFAULT_DPI,
     DEFAULT_ENGINE_ID,
     GEOMETRY_KEY,
+    LAST_FILE_KEY,
+    LAST_PAGE_KEY,
     ORGANIZATION_NAME,
     RECENT_FILES_KEY,
     WINDOW_STATE_KEY,
@@ -154,7 +156,9 @@ class MainWindow(QMainWindow):
         self._remember_options(self.settings_dock.options())
         self._refresh_recent_menu()
         self._refresh_page_controls()
+        self.retranslate()
         restore_window_session(self, self._settings)
+        self._restore_last_document()
 
     @property
     def current_path(self) -> Path | None:
@@ -325,7 +329,31 @@ class MainWindow(QMainWindow):
     def save_session(self) -> None:
         self._settings.setValue(GEOMETRY_KEY, self.saveGeometry())
         self._settings.setValue(WINDOW_STATE_KEY, self.saveState())
+        if self._session is not None and self._current_path is not None:
+            self._settings.setValue(LAST_FILE_KEY, str(self._current_path))
+            self._settings.setValue(LAST_PAGE_KEY, self._session.current_page)
+        else:
+            self._settings.remove(LAST_FILE_KEY)
+            self._settings.remove(LAST_PAGE_KEY)
         self._settings.sync()
+
+    def _restore_last_document(self) -> None:
+        if not self._preferences.restore_session:
+            return
+        raw_path = self._settings.value(LAST_FILE_KEY)
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            return
+        candidate = Path(raw_path)
+        if not candidate.is_file() or not is_supported_document(candidate):
+            return
+        self.open_path(candidate)
+        raw_page = self._settings.value(LAST_PAGE_KEY)
+        try:
+            page_num = int(raw_page) if raw_page is not None else 1
+        except (TypeError, ValueError):
+            page_num = 1
+        if self._session is not None and 1 <= page_num <= self._session.page_count:
+            self.go_to_page(page_num)
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
         self.notifications.dismiss_all()
@@ -372,6 +400,8 @@ class MainWindow(QMainWindow):
         self.tool_bar.apply_icon_color(QColor(tint) if tint else None)
         if hasattr(self, "notifications"):
             self.notifications.refresh_theme()
+        if hasattr(self, "comparison"):
+            self.comparison.refresh_theme()
 
     def retranslate(self) -> None:
         retranslate_actions(self.command_actions)
@@ -548,6 +578,12 @@ class MainWindow(QMainWindow):
     def _run_batch(
         self, documents: Sequence[str], *, single_page: int | None = None
     ) -> None:
+        if self._batch is not None and self._batch.manager.is_running:
+            self.notifications.notify(
+                "Đang có tiến trình OCR hàng loạt khác đang chạy.", Severity.WARNING
+            )
+            self.show_batch_dialog()
+            return
         engine_id = option_text(self._options, "engine_id", DEFAULT_ENGINE_ID)
         session = self._pipeline.open_page_session(
             engine_id=engine_id,
@@ -569,12 +605,21 @@ class MainWindow(QMainWindow):
         self._wire_batch_controls(manager)
         self._batch = dialog
         self.batch_status.set_running(True)
+        if len(documents) > 1:
+            dialog.show()
         dialog.start()
+
+    def show_batch_dialog(self) -> None:
+        if self._batch is not None:
+            self._batch.show()
+            self._batch.raise_()
+            self._batch.activateWindow()
 
     def _wire_batch_controls(self, manager: BatchManager) -> None:
         if self._batch_controls_wired:
             disconnect_all(self.batch_status.pause_toggled)
             disconnect_all(self.batch_status.cancel_requested)
+            disconnect_all(self.batch_status.details_requested)
         manager.progress.connect(self.batch_status.show_progress)
         manager.finished.connect(self._on_batch_finished)
         manager.cancelled.connect(self._on_batch_stopped)
@@ -582,6 +627,7 @@ class MainWindow(QMainWindow):
             lambda paused: manager.pause() if paused else manager.resume()
         )
         self.batch_status.cancel_requested.connect(manager.cancel)
+        self.batch_status.details_requested.connect(self.show_batch_dialog)
         self._batch_controls_wired = True
 
     def _on_batch_stopped(self, _progress: object) -> None:
@@ -627,7 +673,7 @@ class MainWindow(QMainWindow):
             session.store(apply_transcript(result, text))
 
     def request_export(self) -> None:
-        if self._require_document():
+        if self._require_document("xuất tệp"):
             self.export_requested.emit(str(self._current_path))
             self.guarded(self._export, title="Xuất tài liệu")
 
@@ -672,11 +718,11 @@ class MainWindow(QMainWindow):
         self.report_error(message)
         self.export_failed.emit(message)
 
-    def _require_document(self) -> bool:
+    def _require_document(self, action_label: str = "chạy OCR") -> bool:
         if self._current_path is not None:
             return True
         self.notifications.notify(
-            "Vui lòng mở một tài liệu trước khi chạy OCR.", Severity.WARNING
+            f"Vui lòng mở một tài liệu trước khi {action_label}.", Severity.WARNING
         )
         return False
 
@@ -701,6 +747,8 @@ class MainWindow(QMainWindow):
             lambda: self.notifications.notify("Đã sao chép văn bản.", Severity.INFO)
         )
         self.comparison.spell_correction_applied.connect(self._on_spell_corrected)
+        self.comparison.canvas.open_file_requested.connect(self.prompt_open_file)
+        self.comparison.canvas.open_folder_requested.connect(self.prompt_open_folder)
         self.region_ocr_requested.connect(self.recognise_region)
         self.comparison.region_rerun_requested.connect(self.rerun_region)
         return self.comparison

@@ -32,11 +32,18 @@ class Severity(str, Enum):
     ERROR = "error"
 
 
-_ACCENTS: dict[Severity, str] = {
-    Severity.SUCCESS: "#059669",
-    Severity.INFO: "#2563eb",
-    Severity.WARNING: "#d97706",
-    Severity.ERROR: "#dc2626",
+_ACCENTS_LIGHT: dict[Severity, str] = {
+    Severity.SUCCESS: "#047857",
+    Severity.INFO: "#1d4ed8",
+    Severity.WARNING: "#b45309",
+    Severity.ERROR: "#b91c1c",
+}
+
+_ACCENTS_DARK: dict[Severity, str] = {
+    Severity.SUCCESS: "#34d399",
+    Severity.INFO: "#60a5fa",
+    Severity.WARNING: "#fbbf24",
+    Severity.ERROR: "#f87171",
 }
 
 _ICONS: dict[Severity, str] = {
@@ -92,26 +99,35 @@ class Toast(QFrame):
         return is_dark_theme()
 
     def _apply_style(self) -> None:
-        """Paint the card itself so it matches the theme even before one loads."""
+        """Style the card with full 1px semantic borders and readable text."""
         accent = self.accent_color().name()
         if self._is_dark():
-            bg = "#1a212b"
+            bg_map = {
+                Severity.SUCCESS: "#11241f",
+                Severity.INFO: "#132136",
+                Severity.WARNING: "#261e11",
+                Severity.ERROR: "#2a1417",
+            }
+            bg = bg_map[self.severity]
             fg = "#e6ebf2"
             close_fg = "#9aa6b8"
             close_hover_bg = "#232c38"
-            border = "#2c3644"
         else:
-            bg = "#ffffff"
+            bg_map = {
+                Severity.SUCCESS: "#ecfdf5",
+                Severity.INFO: "#eff6ff",
+                Severity.WARNING: "#fffbeb",
+                Severity.ERROR: "#fef2f2",
+            }
+            bg = bg_map[self.severity]
             fg = "#16202e"
             close_fg = "#5a6474"
-            close_hover_bg = "#eef1f6"
-            border = "#d8dee7"
+            close_hover_bg = "#e2e8f0"
 
         self.setStyleSheet(
             f"#{self.objectName()} {{"
             f" background-color: {bg};"
-            f" border: 1px solid {border};"
-            f" border-left: 4px solid {accent};"
+            f" border: 1px solid {accent};"
             f" border-radius: 8px; }}"
             f" #toast_icon {{"
             f" color: {accent}; font-weight: 700; font-size: 14px;"
@@ -128,7 +144,8 @@ class Toast(QFrame):
         )
 
     def accent_color(self) -> QColor:
-        return QColor(_ACCENTS[self.severity])
+        palette = _ACCENTS_DARK if self._is_dark() else _ACCENTS_LIGHT
+        return QColor(palette[self.severity])
 
     def dismiss(self) -> None:
         """Remove the card once; a manual close and the timer may both fire."""

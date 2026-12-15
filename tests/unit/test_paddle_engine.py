@@ -145,3 +145,26 @@ def test_paddle_converts_current_api_numpy_payloads(
 
     assert page.blocks[0].text == "Hiện đại"
     assert page.tables[0].rows == (("A", "B"), ("1", "2"))
+
+
+def test_paddle_pads_jagged_html_tables_and_normalizes_inverted_bbox() -> None:
+    engine = PaddleOCREngine()
+    table = engine._make_table(
+        {
+            "bbox": [50, 40, 10, 15],
+            "res": {
+                "pred_html": (
+                    "<table><tr><th>Tiêu đề</th></tr>"
+                    "<tr><td>Cột 1</td><td>Cột 2</td></tr></table>"
+                )
+            },
+        }
+    )
+    assert table is not None
+    assert table.rows == (("Tiêu đề", ""), ("Cột 1", "Cột 2"))
+    assert (table.bbox.x1, table.bbox.y1, table.bbox.x2, table.bbox.y2) == (
+        10.0,
+        15.0,
+        50.0,
+        40.0,
+    )

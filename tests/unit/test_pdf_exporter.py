@@ -212,3 +212,33 @@ def test_hidden_text_keeps_plain_spaces_and_hyphens(
     with pymupdf.open(destination) as exported:
         assert exported[0].get_text().strip() == "Tự do - Hạnh phúc"
         assert exported[0].search_for("do - Hạnh")
+
+
+def test_invisible_text_font_size_matches_word_height_not_eleven_times_smaller(
+    scanned_source: Path, tmp_path: Path
+) -> None:
+    box = BoundingBox(10, 10, 130, 34)
+    line = OCRLine(words=(OCRWord("Hello", box),), bbox=box)
+    page = OCRPage(
+        page_number=1,
+        width=200,
+        height=100,
+        blocks=(OCRBlock(lines=(line,), bbox=box),),
+        page_type=PageType.SCANNED,
+        dpi=72,
+    )
+    destination = tmp_path / "sized.pdf"
+
+    PDFExporter().export(
+        OCRDocument((page,), source_path=str(scanned_source)), destination
+    )
+
+    with pymupdf.open(destination) as exported:
+        spans = [
+            span
+            for block in exported[0].get_text("dict")["blocks"]
+            for line_item in block.get("lines", [])
+            for span in line_item.get("spans", [])
+        ]
+    assert spans
+    assert spans[0]["size"] >= 10.0

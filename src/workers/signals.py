@@ -61,3 +61,4 @@ class WorkerSignals(QObject):
 
     page_finished = Signal(PageTask, OCRPage)
     page_failed = Signal(PageTask, str)
+    worker_finished = Signal()

@@ -494,3 +494,33 @@ def test_dock_drop_downs_follow_the_panel_width(dock: SettingsDock) -> None:
         if combo.count():
             popup = combo.view()
             assert popup.minimumWidth() >= popup.sizeHintForColumn(0)
+
+
+def test_import_model_button_passes_string_engine_id_not_bool(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    captured: list[object] = []
+    monkeypatch.setattr(
+        dialog,
+        "import_custom_model",
+        lambda engine_id="vietocr": captured.append(engine_id),
+    )
+
+    dialog.import_model_button.click()
+
+    assert captured and isinstance(captured[0], str)
+
+
+def test_system_theme_emits_resolved_light_or_dark_theme(
+    dialog: SettingsDialog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    emitted: list[str] = []
+    dialog.theme_changed.connect(emitted.append)
+    monkeypatch.setattr(
+        "src.gui.dialogs.settings_dialog.StyleManager.apply",
+        lambda _self, _theme: "dark",
+    )
+
+    dialog._apply_theme("system")
+
+    assert emitted == ["dark"]

@@ -452,6 +452,7 @@ def test_full_ui_pdf_reader_ocr_and_editor_workflow(qtbot, tmp_path: Path) -> No
     window.document_session.store(ocr_page)
     window.navigation_dock.refresh_status()
     window.navigation_dock.search_input.setText("thanh toán")
+    window.navigation_dock.run_search()
     assert window.navigation_dock.search_results.count() == 1
     item = window.navigation_dock.search_results.item(0)
     assert item is not None

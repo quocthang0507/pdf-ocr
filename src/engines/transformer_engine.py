@@ -1,6 +1,7 @@
 """Lazy Hugging Face TrOCR adapter for printed and handwritten line images."""
 
 from collections.abc import Mapping
+from contextlib import nullcontext
 from importlib import import_module
 from pathlib import Path
 from typing import Any, cast
@@ -202,24 +203,40 @@ class TransformerOCREngine(BaseOCREngine):
                 lines.append((poly, text, 1.0))
         return lines
 
-    def _generate(self, images: list[Any]) -> list[str]:
+    @staticmethod
+    def _no_grad_context() -> Any:
+        try:
+            torch_mod = import_module("torch")
+            if hasattr(torch_mod, "no_grad"):
+                return torch_mod.no_grad()
+        except ImportError:
+            pass
+        return nullcontext()
+
+    def _generate(self, images: list[Any], *, chunk_size: int = 8) -> list[str]:
         if self._processor is None or self._model is None:
             return []
-        pixels = self._processor(images=images, return_tensors="pt").pixel_values
-        pixels = pixels.to(self._resolved_device())
         max_new_tokens = cast(int, self._config["max_new_tokens"])
         timeout_seconds = cast(float, self._config["timeout_seconds"])
-        generated = self._model.generate(
-            pixels,
-            max_new_tokens=max_new_tokens,
-            max_time=float(timeout_seconds),
-        )
-        return [
-            str(text)
-            for text in self._processor.batch_decode(
-                generated, skip_special_tokens=True
-            )
-        ]
+        device = self._resolved_device()
+        decoded_all: list[str] = []
+        with self._no_grad_context():
+            for start in range(0, len(images), chunk_size):
+                batch = images[start : start + chunk_size]
+                pixels = self._processor(images=batch, return_tensors="pt").pixel_values
+                pixels = pixels.to(device)
+                generated = self._model.generate(
+                    pixels,
+                    max_new_tokens=max_new_tokens,
+                    max_time=float(timeout_seconds),
+                )
+                decoded_all.extend(
+                    str(text)
+                    for text in self._processor.batch_decode(
+                        generated, skip_special_tokens=True
+                    )
+                )
+        return decoded_all
 
     def _recognize(self, image: object, page_number: int) -> OCRPage:
         if self._processor is None or self._model is None:
@@ -229,15 +246,17 @@ class TransformerOCREngine(BaseOCREngine):
             lines = self._recognize_multi_line(image, width, height)
             if lines:
                 return build_page(image, page_number, lines)
-        pixels = self._processor(images=image, return_tensors="pt").pixel_values
+        pil_image = as_pil_image(image)
+        pixels = self._processor(images=pil_image, return_tensors="pt").pixel_values
         pixels = pixels.to(self._resolved_device())
         max_new_tokens = cast(int, self._config["max_new_tokens"])
         timeout_seconds = cast(float, self._config["timeout_seconds"])
-        generated = self._model.generate(
-            pixels,
-            max_new_tokens=max_new_tokens,
-            max_time=float(timeout_seconds),
-        )
+        with self._no_grad_context():
+            generated = self._model.generate(
+                pixels,
+                max_new_tokens=max_new_tokens,
+                max_time=float(timeout_seconds),
+            )
         decoded = self._processor.batch_decode(generated, skip_special_tokens=True)
         text = decoded[0] if decoded else ""
         return build_page(

@@ -43,6 +43,8 @@ from src.core.pdf_editor import (
 )
 from src.gui.components.sizing import fit_to_contents
 from src.gui.i18n import localise_buttons
+from src.gui.styles.svg_icons import render_svg_icon, theme_icon_color
+from src.gui.window_helpers import confirm_destructive_pdf_action
 
 
 def parse_page_range(spec: str, max_page: int) -> list[int]:
@@ -116,11 +118,15 @@ class PDFToolsDialog(QDialog):
         fit_to_contents(self)
 
     def _init_page_controls(self) -> None:
+        icon_color = theme_icon_color()
         self.pages_range_edit = QLineEdit(str(self._current_page), self)
         self.pages_range_edit.setPlaceholderText("Ví dụ: 1, 3-5")
-        self.rotate_left_btn = QPushButton("↺ Xoay trái 90° && Lưu", self)
-        self.rotate_right_btn = QPushButton("↻ Xoay phải 90° && Lưu", self)
+        self.rotate_left_btn = QPushButton("Xoay trái 90° && Lưu", self)
+        self.rotate_left_btn.setIcon(render_svg_icon("rotate_left", icon_color, 16))
+        self.rotate_right_btn = QPushButton("Xoay phải 90° && Lưu", self)
+        self.rotate_right_btn.setIcon(render_svg_icon("rotate_right", icon_color, 16))
         self.delete_pages_btn = QPushButton("Xóa trang chọn", self)
+        self.delete_pages_btn.setIcon(render_svg_icon("trash", icon_color, 16))
         self.extract_pages_btn = QPushButton("Trích xuất PDF…", self)
         self.merge_pdfs_btn = QPushButton("Ghép thêm PDF…", self)
         self.reorder_edit = QLineEdit(self)
@@ -128,28 +134,33 @@ class PDFToolsDialog(QDialog):
         self.reorder_btn = QPushButton("Áp dụng thứ tự trang", self)
 
     def _init_annot_controls(self) -> None:
+        icon_color = theme_icon_color()
         x0, y0, x1, y1 = self._selection
         self.rect_x0_spin = _norm_spin(self, x0)
         self.rect_y0_spin = _norm_spin(self, y0)
         self.rect_x1_spin = _norm_spin(self, x1)
         self.rect_y1_spin = _norm_spin(self, y1)
-        self.highlight_btn = QPushButton("🖍 Tô sáng vùng chọn (Highlight)", self)
+        self.highlight_btn = QPushButton("Tô sáng vùng chọn (Highlight)", self)
+        self.highlight_btn.setIcon(render_svg_icon("highlight", icon_color, 16))
         self.note_text_edit = QLineEdit(self)
         self.note_text_edit.setPlaceholderText(
             "Nội dung ghi chú đính kèm trên trang..."
         )
-        self.add_note_btn = QPushButton("📌 Gắn ghi chú (Sticky Note)", self)
+        self.add_note_btn = QPushButton("Gắn ghi chú (Sticky Note)", self)
+        self.add_note_btn.setIcon(render_svg_icon("note", icon_color, 16))
         self.stamp_path_edit = QLineEdit(self)
         self.stamp_path_edit.setPlaceholderText(
             "Đường dẫn ảnh chữ ký / con dấu (.png/.jpg)..."
         )
         self.browse_stamp_btn = QPushButton("Chọn ảnh…", self)
         self.apply_stamp_btn = QPushButton(
-            "✒ Chèn chữ ký / con dấu vào vùng chọn", self
+            "Chèn chữ ký / con dấu vào vùng chọn", self
         )
+        self.apply_stamp_btn.setIcon(render_svg_icon("stamp", icon_color, 16))
         self.redact_btn = QPushButton(
-            "⬛ Che mật vĩnh viễn vùng chọn (Redaction)", self
+            "Che mật vĩnh viễn vùng chọn (Redaction)", self
         )
+        self.redact_btn.setIcon(render_svg_icon("redact", icon_color, 16))
 
     def _init_meta_controls(self) -> None:
         self.title_edit = QLineEdit(self)
@@ -165,6 +176,7 @@ class PDFToolsDialog(QDialog):
         self.save_bookmarks_btn = QPushButton("Lưu mục lục (Bookmarks)", self)
 
     def _init_security_controls(self) -> None:
+        icon_color = theme_icon_color()
         self.user_password_edit = QLineEdit(self)
         self.user_password_edit.setEchoMode(QLineEdit.EchoMode.Password)
         self.user_password_edit.setPlaceholderText("Mật khẩu mở tệp (User Password)")
@@ -173,13 +185,15 @@ class PDFToolsDialog(QDialog):
         self.owner_password_edit.setPlaceholderText(
             "Mật khẩu quyền quản trị (Tùy chọn)"
         )
-        self.encrypt_btn = QPushButton("🔒 Xuất bản PDF khóa mật khẩu AES-256…", self)
+        self.encrypt_btn = QPushButton("Xuất bản PDF khóa mật khẩu AES-256…", self)
+        self.encrypt_btn.setIcon(render_svg_icon("lock", icon_color, 16))
         self.compression_level_combo = QComboBox(self)
         self.compression_level_combo.addItem("Nhanh (Fast)", "fast")
         self.compression_level_combo.addItem("Cân bằng (Balanced)", "balanced")
         self.compression_level_combo.addItem("Tối đa (Max Compression)", "max")
         self.compression_level_combo.setCurrentIndex(1)
-        self.compress_btn = QPushButton("🗜 Tối ưu hóa & Nén dung lượng PDF ngay", self)
+        self.compress_btn = QPushButton("Tối ưu hóa && Nén dung lượng PDF ngay", self)
+        self.compress_btn.setIcon(render_svg_icon("compress", icon_color, 16))
 
     def _build_layout(self) -> None:
         self.tabs.addTab(self._build_pages_tab(), "Quản lý trang")
@@ -325,7 +339,15 @@ class PDFToolsDialog(QDialog):
         self.bookmarks_edit.setPlainText("\n".join(lines))
 
     def _selected_pages(self) -> list[int]:
-        return parse_page_range(self.pages_range_edit.text(), self._page_count)
+        try:
+            return parse_page_range(self.pages_range_edit.text(), self._page_count)
+        except ValueError as err:
+            if "invalid literal" in str(err):
+                raise ValueError(
+                    "Định dạng số trang không hợp lệ. "
+                    "Vui lòng nhập dạng '1, 3-5'."
+                ) from err
+            raise
 
     def _current_rect_norm(self) -> tuple[float, float, float, float]:
         return (
@@ -353,6 +375,15 @@ class PDFToolsDialog(QDialog):
     def _run_delete(self) -> None:
         try:
             pages = self._selected_pages()
+            page_list = ", ".join(str(p) for p in pages)
+            if not confirm_destructive_pdf_action(
+                self,
+                "Xác nhận xóa trang PDF",
+                f"Bạn có chắc chắn muốn xóa vĩnh viễn {len(pages)} trang "
+                f"({page_list})?\n"
+                "Thao tác này ghi trực tiếp lên tệp PDF và không thể hoàn tác.",
+            ):
+                return
             delete_pages_from_pdf(self._path, pages)
             self._notify_modified(f"Đã xóa {len(pages)} trang khỏi tài liệu.")
         except Exception as err:
@@ -391,9 +422,16 @@ class PDFToolsDialog(QDialog):
 
     def _run_reorder(self) -> None:
         try:
-            order = [
-                int(x.strip()) for x in self.reorder_edit.text().split(",") if x.strip()
+            tokens = [
+                x.strip() for x in self.reorder_edit.text().split(",") if x.strip()
             ]
+            try:
+                order = [int(x) for x in tokens]
+            except ValueError as err:
+                raise ValueError(
+                    "Thứ tự trang phải là các số nguyên cách nhau bởi dấu phẩy "
+                    "(ví dụ: 2, 1, 3)."
+                ) from err
             reorder_pages_in_pdf(self._path, order)
             self._notify_modified("Đã cập nhật thứ tự trang PDF.")
         except Exception as err:
@@ -446,6 +484,14 @@ class PDFToolsDialog(QDialog):
             QMessageBox.warning(self, "Chèn chữ ký/con dấu", str(err))
 
     def _run_redact(self) -> None:
+        if not confirm_destructive_pdf_action(
+            self,
+            "Xác nhận che mật vĩnh viễn",
+            f"Che mật (Redaction) sẽ xóa vĩnh viễn nội dung trong vùng chọn "
+            f"trên trang {self._current_page}.\n"
+            "Thao tác này ghi trực tiếp lên tệp PDF và không thể hoàn tác.",
+        ):
+            return
         try:
             redact_region_in_pdf(
                 self._path, self._current_page, self._current_rect_norm()
@@ -473,7 +519,13 @@ class PDFToolsDialog(QDialog):
 
     def _run_save_bookmarks(self) -> None:
         try:
-            bookmarks = _parse_bookmarks_text(self.bookmarks_edit.toPlainText())
+            try:
+                bookmarks = _parse_bookmarks_text(self.bookmarks_edit.toPlainText())
+            except ValueError as err:
+                raise ValueError(
+                    "Cú pháp mục lục chưa đúng. "
+                    "Hãy nhập mỗi dòng dạng: Cấp | Tiêu đề | Trang."
+                ) from err
             update_pdf_bookmarks(self._path, bookmarks)
             self._notify_modified(f"Đã cập nhật {len(bookmarks)} mục lục PDF.")
         except Exception as err:

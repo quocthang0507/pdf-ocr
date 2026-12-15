@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QByteArray, QMimeData, QSettings, SignalInstance
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from src.config import ConfigManager, Preferences
@@ -24,6 +25,8 @@ APPLICATION_NAME = "PDF OCR Desktop"
 RECENT_FILES_KEY = "session/recent_files"
 GEOMETRY_KEY = "session/geometry"
 WINDOW_STATE_KEY = "session/window_state"
+LAST_FILE_KEY = "session/last_file"
+LAST_PAGE_KEY = "session/last_page"
 DEFAULT_ENGINE_ID = "vietocr"
 DEFAULT_DPI = 300
 BATCH_SHUTDOWN_MS = 10_000
@@ -289,15 +292,24 @@ def open_document_properties_dialog(window: Any) -> None:
 
 def _confirm_delete_page(window: Any, page_number: int) -> bool:
     prefs = getattr(window, "_preferences", None)
-    if prefs is None or not getattr(prefs, "confirm_page_delete", False):
+    if prefs is not None and not getattr(prefs, "confirm_page_delete", True):
         return True
-    from PySide6.QtWidgets import QMessageBox
-
-    msg = f"Bạn có chắc chắn muốn xóa vĩnh viễn trang {page_number} khỏi tệp PDF?"
-    reply = QMessageBox.question(
+    return confirm_destructive_pdf_action(
         window,
         "Xác nhận xóa trang",
-        msg,
+        f"Bạn có chắc chắn muốn xóa vĩnh viễn trang {page_number} khỏi tệp PDF?\n"
+        "Thao tác này ghi trực tiếp lên tệp và không thể hoàn tác.",
+    )
+
+
+def confirm_destructive_pdf_action(window: Any, title: str, message: str) -> bool:
+    """Ask the user to confirm an irreversible in-place PDF modification."""
+    from PySide6.QtWidgets import QMessageBox
+
+    reply = QMessageBox.question(
+        window,
+        title,
+        message,
         QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         QMessageBox.StandardButton.No,
     )
@@ -354,6 +366,16 @@ def apply_reading_color_mode(window: Any, mode: str) -> None:
         combo.blockSignals(True)
         combo.setCurrentIndex(idx)
         combo.blockSignals(False)
+    action_key = {
+        "normal": "color_mode_normal",
+        "sepia": "color_mode_sepia",
+        "night": "color_mode_night",
+    }.get(mode)
+    action = getattr(window, "command_actions", {}).get(action_key or "")
+    if action is not None and not action.isChecked():
+        action.blockSignals(True)
+        action.setChecked(True)
+        action.blockSignals(False)
     session = window.document_session
     if session is not None:
         session.set_page_color_mode(mode)
@@ -415,6 +437,7 @@ def connect_window_commands(window: Any) -> None:
         "find_replace": window.open_find_replace,
         "pdf_tools": lambda: open_pdf_tools_dialog(window),
         "settings": window.request_settings,
+        "shortcuts_help": lambda: open_shortcuts_help_dialog(window),
         "about": window.show_about,
     }
     for key, handler in handlers.items():
@@ -441,6 +464,11 @@ def connect_window_commands(window: Any) -> None:
         )
     )
     window.recent_files_menu.file_selected.connect(window.open_path)
+    # Global MainWindow action handles Ctrl+H; disable editor's duplicate shortcut.
+    ctrl_h = QKeySequence("Ctrl+H")
+    for shortcut in window.comparison.editor_shortcuts():
+        if shortcut.key() == ctrl_h:
+            shortcut.setEnabled(False)
 
 
 def handle_region_context_action(
@@ -452,7 +480,7 @@ def handle_region_context_action(
 
     window._last_region = region
     if action_id == "ocr_region":
-        window.rerun_last_region_with_model()
+        window.rerun_region()
         return
     if action_id == "copy_region_image":
         window.notifications.notify(
@@ -467,6 +495,13 @@ def handle_region_context_action(
     if session is None or not session.is_pdf or norm is None:
         return
     cur_page = session.current_page
+    if action_id == "redact_region" and not confirm_destructive_pdf_action(
+        window,
+        "Xác nhận che mật vĩnh viễn",
+        f"Che mật (Redaction) sẽ xóa vĩnh viễn vùng chọn trên trang {cur_page}.\n"
+        "Thao tác này ghi trực tiếp lên tệp PDF và không thể hoàn tác.",
+    ):
+        return
     session.close()
     if action_id == "highlight_region":
         add_highlight_annotation(session.path, cur_page, norm)
@@ -492,7 +527,7 @@ def handle_block_context_action(window: Any, action_id: str, index: int) -> None
         )
     elif action_id == "ocr_block":
         window._last_region = block.bbox
-        window.rerun_last_region_with_model()
+        window.rerun_region()
     elif action_id in ("highlight_block", "redact_block"):
         reg_action = (
             "highlight_region" if action_id == "highlight_block" else "redact_region"
@@ -602,3 +637,78 @@ def create_document_session(window: Any, resolved: Path) -> Any:
         )
         _ = unlocked.page_count
         return unlocked
+
+
+def open_shortcuts_help_dialog(window: Any) -> None:
+    """Display grouped keyboard shortcuts and OCR engine selection guidance."""
+    from PySide6.QtWidgets import (
+        QDialog,
+        QDialogButtonBox,
+        QLabel,
+        QTextBrowser,
+        QVBoxLayout,
+    )
+
+    from src.gui.i18n import localise_buttons
+
+    dialog = QDialog(window)
+    dialog.setObjectName("shortcuts_help_dialog")
+    dialog.setWindowTitle("Phím tắt & Hướng dẫn nhanh")
+    dialog.setMinimumSize(540, 440)
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(16, 16, 16, 16)
+    layout.setSpacing(10)
+
+    intro = QLabel(
+        "Tổng hợp phím tắt thao tác nhanh và gợi ý chọn mô hình OCR phù hợp.",
+        dialog,
+    )
+    intro.setWordWrap(True)
+    browser = QTextBrowser(dialog)
+    browser.setObjectName("shortcuts_help_browser")
+    browser.setOpenExternalLinks(False)
+    browser.setHtml(
+        "<h3>Thao tác tài liệu</h3>"
+        "<ul>"
+        "<li><b>Ctrl+O</b>: Mở tệp PDF hoặc hình ảnh</li>"
+        "<li><b>Ctrl+Shift+O</b>: Mở thư mục để OCR hàng loạt</li>"
+        "<li><b>Ctrl+S</b>: Xuất sang Word / Excel / PDF / Text / Markdown / JSON</li>"
+        "<li><b>Ctrl+D</b>: Xem thuộc tính PDF &amp; phông chữ nhúng</li>"
+        "<li><b>Ctrl+E</b>: Mở Bộ công cụ chỉnh sửa &amp; bảo mật PDF</li>"
+        "</ul>"
+        "<h3>Điều hướng &amp; Xem trang</h3>"
+        "<ul>"
+        "<li><b>PgUp / PgDown</b> (hoặc <b>Ctrl+PgUp / Ctrl+PgDown</b>): "
+        "Chuyển trang trước / sau</li>"
+        "<li><b>Ctrl++ / Ctrl+- / Ctrl+0</b>: Phóng to / Thu nhỏ / Vừa khung</li>"
+        "<li><b>F11</b>: Bật / tắt toàn màn hình</li>"
+        "</ul>"
+        "<h3>Nhận diện OCR &amp; Hiệu đính</h3>"
+        "<ul>"
+        "<li><b>F5</b>: Chạy OCR toàn tài liệu</li>"
+        "<li><b>Ctrl+R</b>: Vẽ vùng chọn OCR riêng "
+        "(<i>Esc</i> để thoát)</li>"
+        "<li><b>Ctrl+H</b>: Tìm và thay thế hàng loạt trong bản chép</li>"
+        "<li><b>Ctrl+T</b>: Chỉnh sửa bảng biểu đã nhận diện</li>"
+        "<li><b>Ctrl+L</b>: Ẩn / hiện khung bố cục trên trang</li>"
+        "</ul>"
+        "<h3>Gợi ý chọn mô hình OCR</h3>"
+        "<ul>"
+        "<li><b>Tài liệu tiếng Việt in chuẩn</b>: "
+        "<i>VietOCR</i> hoặc <i>Surya</i> (giữ dấu thanh chính xác).</li>"
+        "<li><b>Tài liệu có bảng kẻ khung</b>: "
+        "Bật <i>Nhận diện bảng biểu</i> hoặc dùng "
+        "<i>PaddleOCR / Chandra / dots.ocr</i>.</li>"
+        "<li><b>Chữ viết tay / công thức</b>: "
+        "<i>Chandra OCR</i> hoặc <i>TrOCR</i>.</li>"
+        "</ul>"
+    )
+    buttons = localise_buttons(
+        QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=dialog)
+    )
+    buttons.rejected.connect(dialog.reject)
+    buttons.accepted.connect(dialog.accept)
+    layout.addWidget(intro)
+    layout.addWidget(browser, 1)
+    layout.addWidget(buttons)
+    dialog.exec()

@@ -71,3 +71,25 @@ def test_exports_text_fallback_when_document_has_no_tables(tmp_path: Path) -> No
     workbook = load_workbook(destination)
     assert workbook.sheetnames == ["OCR Text"]
     assert workbook["OCR Text"]["A1"].value == "Không có bảng"
+
+
+def test_xlsx_exporter_neutralizes_formula_injection(tmp_path: Path) -> None:
+    table = OCRTable(
+        rows=(("Col", "Val"), ("=CMD()", "+1+2"), ("-SUM(A1)", "@IMPORT")),
+        bbox=BoundingBox(0, 0, 100, 100),
+    )
+    doc = OCRDocument(
+        pages=(OCRPage(1, 200, 200, tables=(table,)),),
+        title="=HYPERLINK(\"http://evil\")",
+    )
+    destination = tmp_path / "safe.xlsx"
+
+    XLSXExporter().export(doc, destination)
+
+    workbook = load_workbook(destination)
+    sheet = workbook["Table 1"]
+    assert sheet["A2"].value == "'=CMD()"
+    assert sheet["B2"].value == "'+1+2"
+    assert sheet["A3"].value == "'-SUM(A1)"
+    assert sheet["B3"].value == "'@IMPORT"
+    assert sheet["A2"].data_type == "s"

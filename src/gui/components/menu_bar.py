@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QKeySequence
 from PySide6.QtWidgets import QMenu, QMenuBar, QWidget
 
 from src.gui.i18n import translate_menu
@@ -61,18 +61,21 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
         "Chế độ đọc: &Bình thường",
         "",
         "Hiển thị trang tài liệu với màu sắc gốc.",
+        checkable=True,
     ),
     ActionSpec(
         "color_mode_sepia",
         "Chế độ đọc: &Giấy vàng (Sepia)",
         "",
         "Hiển thị trang tài liệu màu giấy vàng dịu mắt.",
+        checkable=True,
     ),
     ActionSpec(
         "color_mode_night",
         "Chế độ đọc: &Ban đêm",
         "",
         "Đảo màu trang thông minh cho môi trường thiếu sáng.",
+        checkable=True,
     ),
     ActionSpec(
         "toggle_fullscreen",
@@ -115,6 +118,12 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
         "",
         "Xem và quản lý toàn bộ lịch sử các tệp đã mở.",
     ),
+    ActionSpec(
+        "shortcuts_help",
+        "&Phím tắt && Hướng dẫn nhanh…",
+        "F1",
+        "Xem danh sách phím tắt và mẹo chọn mô hình OCR.",
+    ),
     ActionSpec("about", "&Giới thiệu", "", "Thông tin về ứng dụng."),
 )
 
@@ -133,7 +142,7 @@ MENU_LAYOUT: tuple[tuple[str, tuple[str, ...]], ...] = (
             "quit",
         ),
     ),
-    ("&Sửa", ("find_replace", "pdf_tools")),
+    ("&Sửa", ("find_replace",)),
     (
         "&Xem",
         (
@@ -153,7 +162,7 @@ MENU_LAYOUT: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     ("&OCR", ("run_ocr", "select_region", SEPARATOR, "edit_table", "toggle_layout")),
     ("Công &cụ", ("pdf_tools", SEPARATOR, "settings")),
-    ("Trợ &giúp", ("about",)),
+    ("Trợ &giúp", ("shortcuts_help", SEPARATOR, "about")),
 )
 
 
@@ -178,8 +187,23 @@ def create_actions(
         action.setStatusTip(spec.status_tip)
         action.setCheckable(spec.checkable)
         if spec.shortcut:
-            action.setShortcut(QKeySequence(spec.shortcut))
+            if spec.key == "previous_page":
+                action.setShortcuts(
+                    [QKeySequence("PgUp"), QKeySequence("Ctrl+PgUp")]
+                )
+            elif spec.key == "next_page":
+                action.setShortcuts(
+                    [QKeySequence("PgDown"), QKeySequence("Ctrl+PgDown")]
+                )
+            else:
+                action.setShortcut(QKeySequence(spec.shortcut))
         actions[spec.key] = action
+    group_owner = parent if parent is not None else actions["color_mode_normal"]
+    color_group = QActionGroup(group_owner)
+    color_group.setExclusive(True)
+    for key in ("color_mode_normal", "color_mode_sepia", "color_mode_night"):
+        color_group.addAction(actions[key])
+    actions["color_mode_normal"].setChecked(True)
     return actions
 
 

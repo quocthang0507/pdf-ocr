@@ -117,31 +117,51 @@ class DownloadDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("download_dialog")
         self.setWindowTitle("Tải mô hình")
-        self._task = DownloadTask(
-            url,
-            Path(destination),
-            sha256=sha256,
-            opener=opener,
-            backoff=backoff,
-            parent=self,
-        )
+        self._model_name = model_name
+        self._url = url
+        self._destination = Path(destination)
+        self._sha256 = sha256
+        self._opener = opener
+        self._backoff = backoff
+        self._task = self._create_task()
         self.title_label = QLabel(f"Đang tải mô hình {model_name}…", self)
         self.title_label.setObjectName("download_title")
+        self.title_label.setWordWrap(True)
         self.progress_bar = QProgressBar(self)
         self.progress_bar.setObjectName("download_progress")
         self.progress_bar.setRange(0, 100)
         self.rate_label = _status_label(self, "download_rate")
         self.eta_label = _status_label(self, "download_eta")
         self._build_layout()
-        self._task.advanced.connect(self._show_progress)
-        self._task.failed.connect(self._on_failed)
-        self._task.completed.connect(self._on_completed)
+        self._wire_task(self._task)
+
+    def _create_task(self) -> DownloadTask:
+        return DownloadTask(
+            self._url,
+            self._destination,
+            sha256=self._sha256,
+            opener=self._opener,
+            backoff=self._backoff,
+            parent=self,
+        )
+
+    def _wire_task(self, task: DownloadTask) -> None:
+        task.advanced.connect(self._show_progress)
+        task.failed.connect(self._on_failed)
+        task.completed.connect(self._on_completed)
 
     def _build_layout(self) -> None:
         buttons = localise_buttons(
             QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel, parent=self)
         )
-        buttons.rejected.connect(self.cancel)
+        self._cancel_button = buttons.button(QDialogButtonBox.StandardButton.Cancel)
+        self.retry_button = buttons.addButton(
+            "Thử lại", QDialogButtonBox.ButtonRole.ActionRole
+        )
+        self.retry_button.setObjectName("download_retry_button")
+        self.retry_button.setVisible(False)
+        self.retry_button.clicked.connect(self.retry)
+        buttons.rejected.connect(self._on_cancel_or_close)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(12)
@@ -158,9 +178,34 @@ class DownloadDialog(QDialog):
         if not self._task.isRunning():
             self._task.start()
 
+    def retry(self) -> None:
+        """Reset state and restart a failed download."""
+        if self._task.isRunning():
+            return
+        self.retry_button.setVisible(False)
+        if self._cancel_button is not None:
+            self._cancel_button.setText("Hủy")
+            self._cancel_button.setEnabled(True)
+        self.title_label.setText(f"Đang tải mô hình {self._model_name}…")
+        self.progress_bar.setValue(0)
+        self.rate_label.setText("")
+        self.eta_label.setText("")
+        self._task = self._create_task()
+        self._wire_task(self._task)
+        self._task.start()
+
+    def _on_cancel_or_close(self) -> None:
+        if self._task.isRunning():
+            self.cancel()
+        else:
+            self.reject()
+
     def cancel(self) -> None:
         """Ask the transfer to stop; the partial file is discarded for us."""
         self._task.cancel()
+        if self._cancel_button is not None and self._task.isRunning():
+            self._cancel_button.setText("Đang hủy…")
+            self._cancel_button.setEnabled(False)
 
     def wait_for_completion(self) -> None:
         """Block until the worker has stopped, used on close and in tests."""
@@ -178,6 +223,10 @@ class DownloadDialog(QDialog):
 
     def _on_failed(self, message: str) -> None:
         self.title_label.setText(message)
+        if self._cancel_button is not None:
+            self._cancel_button.setText("Đóng")
+            self._cancel_button.setEnabled(True)
+        self.retry_button.setVisible(True)
         self.download_failed.emit(message)
 
     def closeEvent(self, event: object) -> None:  # noqa: N802 - Qt override

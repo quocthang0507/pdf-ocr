@@ -219,5 +219,13 @@
         <source>Cấu hình toàn diện ứng dụng.</source>
         <translation>Configure all application settings.</translation>
     </message>
+    <message>
+        <source>&amp;Phím tắt &amp;&amp; Hướng dẫn nhanh…</source>
+        <translation>&amp;Shortcuts &amp;&amp; Quick Guide…</translation>
+    </message>
+    <message>
+        <source>Xem danh sách phím tắt và mẹo chọn mô hình OCR.</source>
+        <translation>View keyboard shortcuts and OCR model selection tips.</translation>
+    </message>
 </context>
 </TS>
