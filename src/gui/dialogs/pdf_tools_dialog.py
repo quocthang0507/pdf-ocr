@@ -115,6 +115,13 @@ class PDFToolsDialog(QDialog):
         self._build_layout()
         self._load_document_state()
         self._connect_signals()
+        for btn in self.findChildren(QPushButton):
+            parent_widget = btn.parent()
+            if parent_widget is not None and not isinstance(
+                parent_widget, QDialogButtonBox
+            ):
+                btn.setAutoDefault(False)
+                btn.setDefault(False)
         fit_to_contents(self)
 
     def _init_page_controls(self) -> None:

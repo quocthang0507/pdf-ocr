@@ -128,7 +128,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.setObjectName("settings_dialog")
         self.setWindowTitle("Cài đặt toàn diện — PDF Reader, OCR & Editor")
-        self.setMinimumSize(780, 520)
+        self.setMinimumSize(860, 540)
         self._config = config or ConfigManager()
         self._preferences = self._config.load()
         self._task: WeightsMigrationTask | None = None
